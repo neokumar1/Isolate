@@ -71,6 +71,13 @@ enum AudioExporter {
     /// macOS 15 before rendering starts, so measure it once with an impulse instead.
     static let peakLimiterDelay: AVAudioFramePosition = measurePeakLimiterDelay() ?? 0
 
+    static func requiredPeakLimiterDelay() throws -> AVAudioFramePosition {
+        guard let delay = measurePeakLimiterDelay() else {
+            throw DemucsError.conversionFailed("The peak limiter delay could not be measured.")
+        }
+        return delay
+    }
+
     static func measurePeakLimiterDelay() -> AVAudioFramePosition? {
         final class Impulse: @unchecked Sendable { var pending = true }
         let format = StreamingAudio.format
@@ -153,7 +160,7 @@ enum AudioExporter {
             engine.connect(eq, to: limiter, format: audioFormat)
             engine.connect(limiter, to: engine.mainMixerNode, format: audioFormat)
             // Drop the limiter's look-ahead so the mix stays aligned with the source and keeps its ending.
-            latency = peakLimiterDelay
+            latency = try requiredPeakLimiterDelay()
         } else {
             engine.connect(eq, to: engine.mainMixerNode, format: audioFormat)
         }

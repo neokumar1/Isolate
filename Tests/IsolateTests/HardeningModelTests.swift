@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import CoreML
 @testable import Isolate
 
 /// Inference checks that need the installed model. They skip only when no model is
@@ -104,5 +105,51 @@ final class HardeningModelTests: XCTestCase {
         }
         XCTAssertGreaterThan(10 * log10(signal / max(error, 1e-12)), 20,
                              "Restoring the source mean to every stem multiplies its DC offset by four")
+    }
+
+    func testPreferredComputePathIsTriedFirstAndStillSelfTests() throws {
+        var attempted: [MLComputeUnits] = []
+        var selfTests = 0
+        let verified = try DemucsEngine.verifiedComputePath(load: { units in
+            attempted.append(units)
+            return units
+        }, reconstructionDB: { _ in
+            selfTests += 1
+            return DemucsEngine.selfTestFloorDB
+        }, preferred: .cpuAndGPU)
+        XCTAssertEqual(attempted, [.cpuAndGPU])
+        XCTAssertEqual(selfTests, 1)
+        XCTAssertEqual(verified.computeUnits, .cpuAndGPU)
+    }
+
+    func testPreferredComputePathFallsBackWhenTheSelfTestFails() throws {
+        var attempted: [MLComputeUnits] = []
+        let verified = try DemucsEngine.verifiedComputePath(load: { units in
+            attempted.append(units)
+            return units
+        }, reconstructionDB: { units in
+            units == .all ? DemucsEngine.selfTestFloorDB : 3
+        }, preferred: .cpuAndGPU)
+        XCTAssertEqual(attempted.first, .cpuAndGPU)
+        XCTAssertEqual(verified.computeUnits, .all)
+        XCTAssertTrue(attempted.contains(.all))
+    }
+
+    func testFirstBlockProbeRejectsAFileWithNoAudio() throws {
+        let empty = directory.appending(path: "empty.wav")
+        try Data().write(to: empty)
+        XCTAssertThrowsError(try StreamingAudio.probeFirstBlock(of: empty))
+        let tone = directory.appending(path: "tone.wav")
+        try Hardening.write(tone, frames: 1_024) { _ in 0.1 }
+        XCTAssertNoThrow(try StreamingAudio.probeFirstBlock(of: tone))
+    }
+
+    func testReplacementSpaceIncludesTheExistingCacheGeneration() throws {
+        let destination = directory.appending(path: "invalid-cache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let payload = destination.appending(path: "stale.wav")
+        try Data(repeating: 0, count: 4_096).write(to: payload)
+        XCTAssertEqual(StemCache.directoryBytes(at: destination), 4_096)
+        XCTAssertNoThrow(try StemCache.ensureSpace(forFrames: 44_100, replacing: destination))
     }
 }
