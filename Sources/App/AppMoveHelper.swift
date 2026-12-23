@@ -59,11 +59,6 @@ public final class AppMoveHelper: ObservableObject {
         guard !didCheckLocation else { return }
         didCheckLocation = true
         #if !DEBUG
-        // Earlier builds stored a permanent decline; "not now" is per launch.
-        if AppPreferences.defaults.bool(forKey: "hasDeclinedMoveToApplications") {
-            return
-        }
-        
         // ONLY prompt when running from a disk image, including a translocated one.
         if isRunningFromDiskImage && !isRunningFromApplications {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -121,9 +116,9 @@ public final class AppMoveHelper: ObservableObject {
                 }.value
                 let configuration = NSWorkspace.OpenConfiguration()
                 configuration.createsNewApplicationInstance = true
-                _ = try await NSWorkspace.shared.openApplication(at: destination, configuration: configuration)
+                let launched = try await NSWorkspace.shared.openApplication(at: destination, configuration: configuration)
                 // Keep this instance alive if macOS cannot launch the installed copy.
-                quitAfterInstall()
+                quitAfterInstall(launched: launched)
             } catch {
                 isMoving = false
                 replacementPrompt = nil
@@ -135,12 +130,13 @@ public final class AppMoveHelper: ObservableObject {
     /// Quits from a run-loop callout rather than from the install Task: inside
     /// a main-queue job, AppKit's wait for a quit confirmation cannot drain the
     /// main queue, and the app would hang.
-    private func quitAfterInstall() {
+    private func quitAfterInstall(launched: NSRunningApplication) {
         RunLoop.main.perform(inModes: [.default]) {
             MainActor.assumeIsolated {
                 NSApp.terminate(nil)
-                // Returns only when the user kept a separation or export running;
-                // the installed copy is already open.
+                // terminate returns only when quit was cancelled. The installed
+                // copy is already open, so close it and keep this instance.
+                launched.terminate()
                 self.isMoving = false
                 self.dismissMoveModal()
             }
@@ -148,21 +144,35 @@ public final class AppMoveHelper: ObservableObject {
     }
 
     /// Copies the app next to `destination` first, so a failed copy never
-    /// touches an existing installation. An existing app is only retired (moved
-    /// to the Trash by default) when the user confirmed replacing it.
+    /// touches an existing installation. An existing app is moved aside, the
+    /// staging copy is swapped in, and only then is the backup retired.
     nonisolated static func install(from source: URL, to destination: URL, replacingExisting: Bool,
                                     retire: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let fm = FileManager.default
-        let staging = destination.deletingLastPathComponent()
-            .appending(path: ".Isolate-install-\(UUID().uuidString).app")
+        let parent = destination.deletingLastPathComponent()
+        let staging = parent.appending(path: ".Isolate-install-\(UUID().uuidString).app")
         defer { try? fm.removeItem(at: staging) }
         try fm.copyItem(at: source, to: staging)
         removeQuarantine(from: staging)
+        var backup: URL?
         if fm.fileExists(atPath: destination.path) {
             guard replacingExisting else { throw MoveError.destinationExists }
-            try retire(destination)
+            let backupURL = parent.appending(path: ".Isolate-backup-\(UUID().uuidString).app")
+            try fm.moveItem(at: destination, to: backupURL)
+            backup = backupURL
         }
-        try fm.moveItem(at: staging, to: destination)
+        do {
+            try fm.moveItem(at: staging, to: destination)
+        } catch {
+            if let backup {
+                try? fm.moveItem(at: backup, to: destination)
+            }
+            throw error
+        }
+        if let backup {
+            do { try retire(backup) }
+            catch { try? fm.removeItem(at: backup) }
+        }
     }
 
     /// The user already opened this copy. A copy made by the app, unlike one

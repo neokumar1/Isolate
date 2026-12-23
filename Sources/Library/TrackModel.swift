@@ -112,9 +112,9 @@ enum LibraryStore {
         guard !AppPreferences.isTesting else { return inMemoryContainer() }
         let defaults = AppPreferences.defaults
         let opened = open(at: storeURL)
+        isInMemory = !opened.container.configurations.contains { !$0.isStoredInMemoryOnly }
         if let backup = opened.backup { defaults.set(backup.path, forKey: recoveryBackupKey) }
         startupNotice = opened.notice ?? pendingRecoveryNotice(defaults: defaults)
-        isInMemory = !opened.container.configurations.contains { !$0.isStoredInMemoryOnly }
         if !isInMemory, let message = importLegacyLibraryIfNeeded(from: legacyStoreURL, into: opened.container.mainContext,
                                                                    defaults: defaults) {
             startupNotice = [startupNotice, message].compactMap { $0 }.joined(separator: " ")
