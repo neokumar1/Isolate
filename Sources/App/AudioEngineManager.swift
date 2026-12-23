@@ -407,7 +407,8 @@ public final class AudioEngineManager {
     public var currentPlaybackTimeSeconds: Double? {
         guard fileVocals != nil,
               let lastTime = vocalPlayer.lastRenderTime,
-              let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime) else {
+              let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime),
+              playerTime.sampleTime >= 0 else {
             return (playbackProgress > 0 && totalTrackDuration != nil) ? (playbackProgress * totalTrackDuration!) : 0.0
         }
         let elapsedFrames = Double(playerTime.sampleTime) + Double(seekFrameOffset)
@@ -1851,7 +1852,8 @@ public final class AudioEngineManager {
         guard isPlaying,
               let fVocals = fileVocals,
               let lastTime = vocalPlayer.lastRenderTime,
-              let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime) else { return }
+              let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime),
+              playerTime.sampleTime >= 0 else { return }
 
         let elapsedFrames = Double(playerTime.sampleTime) + Double(seekFrameOffset)
         let elapsed = max(0, elapsedFrames / playerTime.sampleRate)
