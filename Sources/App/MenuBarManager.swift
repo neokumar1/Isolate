@@ -17,6 +17,9 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     private var isConfigured = false
     private var animationTimer: Timer?
     private var animationFrame = 0
+    private var playingIcons: [NSImage] = []
+    private var pausedIcon: NSImage?
+    private var cachedAppearance: NSAppearance.Name?
     
     public override init() {
         super.init()
@@ -55,7 +58,7 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = createMenuBarIcon(frame: 0, isPlaying: engineManager?.isPlaying ?? false)
+            button.image = menuBarIcon(frame: 0, isPlaying: engineManager?.isPlaying ?? false)
             button.imagePosition = .imageOnly
             button.toolTip = "Isolate - 4-Stem Neural Audio"
             // The icon is image-only, so VoiceOver needs an explicit name.
@@ -77,20 +80,31 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         statusItem?.button?.setAccessibilityValue(isPlaying ? "Playing" : "Paused")
         if isPlaying && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             animationTimer = Timer.scheduledTimer(withTimeInterval: 0.14, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self = self else { return }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
                     self.animationFrame = (self.animationFrame + 1) % 6
-                    if let button = self.statusItem?.button {
-                        button.image = self.createMenuBarIcon(frame: self.animationFrame, isPlaying: true)
-                    }
+                    self.statusItem?.button?.image = self.menuBarIcon(frame: self.animationFrame, isPlaying: true)
                 }
             }
         } else {
             animationFrame = 0
-            if let button = statusItem?.button {
-                button.image = createMenuBarIcon(frame: 0, isPlaying: isPlaying)
-            }
+            statusItem?.button?.image = menuBarIcon(frame: 0, isPlaying: isPlaying)
         }
+    }
+
+    private func menuBarIcon(frame: Int, isPlaying: Bool) -> NSImage {
+        refreshIconCacheIfNeeded()
+        if isPlaying, !playingIcons.isEmpty { return playingIcons[frame % playingIcons.count] }
+        if !isPlaying, let pausedIcon { return pausedIcon }
+        return createMenuBarIcon(frame: frame, isPlaying: isPlaying)
+    }
+
+    private func refreshIconCacheIfNeeded() {
+        let appearance = NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+        guard appearance != cachedAppearance || playingIcons.count != 6 else { return }
+        cachedAppearance = appearance
+        playingIcons = (0..<6).map { createMenuBarIcon(frame: $0, isPlaying: true) }
+        pausedIcon = createMenuBarIcon(frame: 0, isPlaying: false)
     }
     
     private func createMenuBarIcon(frame: Int, isPlaying: Bool) -> NSImage {

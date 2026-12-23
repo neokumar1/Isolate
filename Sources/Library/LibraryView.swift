@@ -1,13 +1,10 @@
 import SwiftUI
-import SwiftData
-import UniformTypeIdentifiers
 import AppKit
 import AVFoundation
 
 struct LibraryView: View {
-    @Environment(\.modelContext) private var modelContext
     @Environment(AudioEngineManager.self) private var engineManager
-    @Query(sort: \TrackModel.dateAdded, order: .reverse) private var tracks: [TrackModel]
+    let tracks: [TrackModel]
     
     @Binding var activeMenuTrackID: String?
     var onRenameTrack: ((TrackModel) -> Void)? = nil
@@ -18,25 +15,18 @@ struct LibraryView: View {
     @State private var isSettingsHovered = false
     @FocusState private var isSearchFocused: Bool
     
-    // Custom Nothing Scrollbar State
-    @State private var containerHeight: CGFloat = 0
-    @State private var contentHeight: CGFloat = 0
-    @State private var scrollOffset: CGFloat = 0
-    @State private var isScrolling = false
-    @State private var isScrollbarHovered = false
-    @State private var isDraggingScrollbar = false
-    @State private var scrollFadeTimer: Timer? = nil
-    
     // Telemetry Duration State
     @State private var totalDurationSeconds: Double = 0.0
     
     public init(
+        tracks: [TrackModel] = [],
         activeMenuTrackID: Binding<String?> = .constant(nil),
         onRenameTrack: ((TrackModel) -> Void)? = nil,
         onDeleteTrack: ((TrackModel) -> Void)? = nil,
         onImport: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil
     ) {
+        self.tracks = tracks
         self._activeMenuTrackID = activeMenuTrackID
         self.onRenameTrack = onRenameTrack
         self.onDeleteTrack = onDeleteTrack
@@ -69,16 +59,6 @@ struct LibraryView: View {
         }
     }
     
-    private func triggerScrollActivity() {
-        isScrolling = true
-        scrollFadeTimer?.invalidate()
-        scrollFadeTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { _ in
-            Task { @MainActor in
-                isScrolling = false
-            }
-        }
-    }
-    
     private func recalculateTotalDuration() {
         let urlPairs: [(vocal: URL, original: URL)] = tracks.map { ($0.vocalStemURL, $0.originalURL) }
         statisticsTask?.cancel()
@@ -93,11 +73,11 @@ struct LibraryView: View {
                 var totalSecs: Double = 0.0
                 for pair in urlPairs {
                     guard !Task.isCancelled else { break }
-                    totalBytes += (try? FileManager.default.attributesOfItem(atPath: pair.original.path)[.size] as? Int64) ?? 0
                     if let file = try? AVAudioFile(forReading: pair.vocal) {
                         totalSecs += Double(file.length) / file.processingFormat.sampleRate
                     } else if let file = try? AVAudioFile(forReading: pair.original) {
                         totalSecs += Double(file.length) / file.processingFormat.sampleRate
+                        totalBytes += (try? FileManager.default.attributesOfItem(atPath: pair.original.path)[.size] as? Int64) ?? 0
                     }
                 }
                 return (totalSecs, totalBytes)
@@ -145,9 +125,7 @@ struct LibraryView: View {
         return labels
     }
 
-    /// Folder labels from the last body update, rebuilt only when the library's set of
-    /// folders changes rather than on every search keystroke or hover.
-    @State private var folderLabelCache = FolderLabelCache()
+    @State private var folderLabels: [URL: String] = [:]
 
     var body: some View {
         ZStack {
@@ -170,9 +148,13 @@ struct LibraryView: View {
             }
             .background(theme.surface)
         }
-        .onAppear { recalculateTotalDuration() }
+        .onAppear {
+            refreshFolderLabels()
+            recalculateTotalDuration()
+        }
         .onDisappear { statisticsTask?.cancel() }
         .onChange(of: tracks.map(\.id)) { _, _ in
+            refreshFolderLabels()
             recalculateTotalDuration()
         }
         // A search can hide the row whose inline menu is open; close it rather
@@ -307,7 +289,7 @@ struct LibraryView: View {
     
     private func tracksScrollView(_ filtered: [TrackModel]) -> some View {
         let total = filtered.count
-        let labels = folderLabelCache.labels(for: tracks.map { $0.originalURL.deletingLastPathComponent() })
+        let labels = folderLabels
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 ForEach(filtered.libraryFolderGroups(), id: \.folder) { group in
@@ -457,6 +439,10 @@ struct LibraryView: View {
     
     private func importTrack() {
         onImport?()
+    }
+
+    private func refreshFolderLabels() {
+        folderLabels = Self.folderLabels(for: tracks.map { $0.originalURL.deletingLastPathComponent() })
     }
 
 }
@@ -732,18 +718,28 @@ struct CustomScrollerModifier: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
-            setupScroller(for: view)
+            setupScroller(for: view, coordinator: context.coordinator)
         }
         return view
     }
     
     func updateNSView(_ nsView: NSView, context: Context) {
+        let isDark = ThemeManager.shared.isDark
+        guard context.coordinator.scrollView !== nsView.enclosingScrollView
+                || context.coordinator.lastIsDark != isDark else { return }
         DispatchQueue.main.async {
-            setupScroller(for: nsView)
+            setupScroller(for: nsView, coordinator: context.coordinator)
         }
     }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        weak var scrollView: NSScrollView?
+        var lastIsDark: Bool?
+    }
     
-    private func setupScroller(for view: NSView) {
+    private func setupScroller(for view: NSView, coordinator: Coordinator) {
         guard let scrollView = view.enclosingScrollView else { return }
         scrollView.scrollerStyle = .overlay
         scrollView.hasVerticalScroller = true
@@ -751,5 +747,8 @@ struct CustomScrollerModifier: NSViewRepresentable {
             let customScroller = NothingScroller()
             scrollView.verticalScroller = customScroller
         }
+        coordinator.scrollView = scrollView
+        coordinator.lastIsDark = ThemeManager.shared.isDark
+        scrollView.verticalScroller?.needsDisplay = true
     }
 }
