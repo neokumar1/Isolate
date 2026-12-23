@@ -2,7 +2,6 @@ import Foundation
 import CoreML
 @preconcurrency import AVFoundation
 import Accelerate
-import AudioToolbox
 import os
 
 public enum DemucsError: LocalizedError, Sendable {
@@ -10,14 +9,11 @@ public enum DemucsError: LocalizedError, Sendable {
     case modelLoadFailed(String)
     /// The model loads, but this macOS computes it incorrectly on every available path.
     case modelIncompatibleWithSystem(String)
-    case compilationFailed(String)
-    case assetReaderFailed(String)
     case conversionFailed(String)
     /// A source file that cannot be read; the message is already user-facing.
     case unreadableSource(String)
     case insufficientDiskSpace(needed: Int64, available: Int64)
     case invalidAudioFormat
-    case cancelled
 
     public var errorDescription: String? {
         switch self {
@@ -25,15 +21,12 @@ public enum DemucsError: LocalizedError, Sendable {
         case .modelLoadFailed(let msg): return "Model Could Not Be Loaded: \(msg)"
         case .modelIncompatibleWithSystem(let detail):
             return "This version of macOS computes the separation model incorrectly on this Mac (\(detail)), so Isolate will not separate with it. Update to macOS 26 or later to separate songs."
-        case .compilationFailed(let msg): return "Model Compilation Failed: \(msg)"
-        case .assetReaderFailed(let msg): return "Audio Reading Failed: \(msg)"
         case .conversionFailed(let msg): return "Audio Conversion Failed: \(msg)"
         case .unreadableSource(let msg): return msg
         case .insufficientDiskSpace(let needed, let available):
             let size = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
             return "Not enough disk space: separating this track needs about \(size(needed)) free, and \(size(available)) is available."
         case .invalidAudioFormat: return "Invalid Audio Format"
-        case .cancelled: return "Operation Cancelled"
         }
     }
 }
@@ -92,12 +85,10 @@ public actor DemucsEngine {
     /// released; a batch keeps it because each file starts before this elapses.
     private var idleModelLifetime: Duration = .seconds(60)
     
-    // Demucs HTDemucs operates on 10.0s chunks @ 44.1kHz (441,000 samples)
+    /// HTDemucs uses 10 s chunks at 44.1 kHz with a 5 s hop; stems are vocals, drums, bass, other.
     public static let sampleRate: Double = 44100.0
-    public static let chunkSize: Int = 441000       // 10.0 seconds
-    public static let hopSize: Int = 220500         // 5.0 seconds (50% overlap)
-    
-    // Stem ordering from the HTDemucs CoreML model
+    public static let chunkSize: Int = 441000
+    public static let hopSize: Int = 220500
     public static let stemNames: [String] = ["vocals", "drums", "bass", "other"]
     
     private init() {}
@@ -224,10 +215,8 @@ public actor DemucsEngine {
                 return try verifiedModel(at: url).model
             } catch let error as DemucsError {
                 if case .modelIncompatibleWithSystem = error { throw error }
-                print("Failed to load CoreML model from \(url.path): \(error)")
                 failure = failure ?? loadFailure(url, error)
             } catch {
-                print("Failed to load CoreML model from \(url.path): \(error)")
                 failure = failure ?? loadFailure(url, error)
             }
         }
@@ -248,10 +237,8 @@ public actor DemucsEngine {
                 return try MLModel(contentsOf: appSupportCompiledURL, configuration: config)
             } catch let error as DemucsError {
                 if case .modelIncompatibleWithSystem = error { throw error }
-                print("Failed to compile mlpackage from \(pkgURL.path): \(error)")
                 failure = failure ?? loadFailure(pkgURL, error)
             } catch {
-                print("Failed to compile mlpackage from \(pkgURL.path): \(error)")
                 failure = failure ?? loadFailure(pkgURL, error)
             }
         }
@@ -273,25 +260,36 @@ public actor DemucsEngine {
     /// one reconstructs it. A model that fails everywhere is never used.
     static let selfTestFloorDB = 20.0
 
+    /// Last compute path that passed the reconstruction self-test. After an idle
+    /// release the next load tries this path first, still running the self-test.
+    private static let lastPassingComputeUnits = OSAllocatedUnfairLock<MLComputeUnits?>(initialState: nil)
+
     static func verifiedModel(at url: URL) throws -> (model: MLModel, computeUnits: MLComputeUnits) {
-        try verifiedComputePath(load: { units in
+        let preferred = lastPassingComputeUnits.withLock { $0 }
+        let verified = try verifiedComputePath(load: { units in
             let config = MLModelConfiguration()
             config.computeUnits = units
             let model = try MLModel(contentsOf: url, configuration: config)
             try validateModel(model)
             return model
-        }, reconstructionDB: selfTestReconstructionDB)
+        }, reconstructionDB: selfTestReconstructionDB, preferred: preferred)
+        lastPassingComputeUnits.withLock { $0 = verified.computeUnits }
+        return verified
     }
 
     /// Keep compute-path selection independent of Core ML so failures on one device
     /// can be exercised deterministically without requiring that hardware.
     static func verifiedComputePath<Model>(load: (MLComputeUnits) throws -> Model,
-                                          reconstructionDB: (Model) throws -> Double) throws
+                                          reconstructionDB: (Model) throws -> Double,
+                                          preferred: MLComputeUnits? = nil) throws
         -> (model: Model, computeUnits: MLComputeUnits) {
         var measured: [String] = []
         var evaluatedOutput = false
-        let paths: [(MLComputeUnits, String)] = [(.all, "all"), (.cpuAndGPU, "CPU and GPU"),
+        var paths: [(MLComputeUnits, String)] = [(.all, "all"), (.cpuAndGPU, "CPU and GPU"),
                                                  (.cpuAndNeuralEngine, "CPU and Neural Engine"), (.cpuOnly, "CPU")]
+        if let preferred, let index = paths.firstIndex(where: { $0.0 == preferred }), index > 0 {
+            paths.insert(paths.remove(at: index), at: 0)
+        }
         for (units, name) in paths {
             do {
                 let model = try load(units)
@@ -301,7 +299,6 @@ public actor DemucsEngine {
                 // Invalid tensor output returns -infinity. Converting that (or NaN)
                 // to Int traps, so diagnostics must also handle nonfinite results.
                 let result = quality.isFinite ? String(format: "%.0f dB", quality) : "invalid output"
-                print("Model self-test on \(name): \(result)")
                 measured.append("\(name) \(result)")
             } catch {
                 // A GPU/ANE loading or prediction failure must not prevent a
@@ -427,7 +424,8 @@ public actor DemucsEngine {
         let fm = FileManager.default
         try fm.createDirectory(at: StemCache.root, withIntermediateDirectories: true)
         let declaredFrames = try StreamingAudio.declaredFrames(of: url)
-        try StemCache.ensureSpace(forFrames: declaredFrames)
+        try StemCache.ensureSpace(forFrames: declaredFrames, replacing: destination)
+        try StreamingAudio.probeFirstBlock(of: url)
         let history = Self.shouldPersistTiming
             ? UserDefaults.standard.data(forKey: Self.timingKey)
                 .flatMap { try? JSONDecoder().decode(TimingHistory.self, from: $0) }
@@ -479,6 +477,8 @@ public actor DemucsEngine {
         vDSP_hann_window(&window, vDSP_Length(chunkSize), Int32(vDSP_HANN_DENORM))
         var accumulators = (0..<8).map { _ in [Float](repeating: 0, count: chunkSize) }
         var weights = [Float](repeating: 0, count: chunkSize)
+        var scaled = [Float](repeating: 0, count: chunkSize)
+        var clamped = [Float](repeating: 0, count: hopSize)
         let inferenceStart = CACurrentMediaTime()
         var recentChunks: [Double] = []
         var lastChunkEnd = inferenceStart
@@ -486,11 +486,13 @@ public actor DemucsEngine {
             try Task.checkCancellation()
             let sourceStart = chunk * hopSize - hopSize
             try StreamingAudio.readWindow(file: inputFile, start: sourceStart, count: chunkSize, into: windowBuffer)
+            var negMean = -stats.mean
+            var deviation = stats.standardDeviation
             for channel in 0..<2 {
                 let samples = windowBuffer.floatChannelData![channel]
-                for i in 0..<chunkSize {
-                    input[channel * chunkSize + i] = (samples[i] - stats.mean) / stats.standardDeviation
-                }
+                let dest = input + channel * chunkSize
+                vDSP_vsadd(samples, 1, &negMean, dest, 1, vDSP_Length(chunkSize))
+                vDSP_vsdiv(dest, 1, &deviation, dest, 1, vDSP_Length(chunkSize))
             }
             let provider = try MLDictionaryFeatureProvider(dictionary: ["audio": MLFeatureValue(multiArray: inputArray)])
             let prediction = try await model.prediction(from: provider)
@@ -499,20 +501,32 @@ public actor DemucsEngine {
                 throw DemucsError.conversionFailed("The model did not return separated audio.")
             }
             try Self.accumulate(output, into: &accumulators, weights: &weights, window: window,
-                                mean: stats.mean, standardDeviation: stats.standardDeviation)
+                                mean: stats.mean, standardDeviation: stats.standardDeviation, scaled: &scaled)
             let first = max(0, -sourceStart)
             let end = min(hopSize, stats.frames - sourceStart)
             if end > first {
-                outputBuffer.frameLength = AVAudioFrameCount(end - first)
+                let hopCount = end - first
+                outputBuffer.frameLength = AVAudioFrameCount(hopCount)
+                var floor: Float = 1e-5
+                weights.withUnsafeBufferPointer { weight in
+                    clamped.withUnsafeMutableBufferPointer { clamped in
+                        vDSP_vthr(weight.baseAddress! + first, 1, &floor,
+                                  clamped.baseAddress!, 1, vDSP_Length(hopCount))
+                    }
+                }
                 for stem in 0..<4 {
                     for channel in 0..<2 {
                         let samples = outputBuffer.floatChannelData![channel]
-                        for i in first..<end {
-                            let sample = accumulators[stem * 2 + channel][i] / max(1e-5, weights[i])
-                            guard sample.isFinite else {
+                        accumulators[stem * 2 + channel].withUnsafeBufferPointer { acc in
+                            clamped.withUnsafeBufferPointer { clamped in
+                                vDSP_vdiv(clamped.baseAddress!, 1, acc.baseAddress! + first, 1,
+                                          samples, 1, vDSP_Length(hopCount))
+                            }
+                        }
+                        for i in 0..<hopCount {
+                            guard samples[i].isFinite else {
                                 throw DemucsError.conversionFailed("The model produced invalid audio samples.")
                             }
-                            samples[i - first] = sample
                         }
                     }
                     try writers[stem].write(from: outputBuffer)
@@ -578,6 +592,14 @@ public actor DemucsEngine {
     static func accumulate(_ output: MLMultiArray, into accumulators: inout [[Float]],
                            weights: inout [Float], window: [Float], mean: Float,
                            standardDeviation: Float) throws {
+        var scaled = [Float](repeating: 0, count: chunkSize)
+        try accumulate(output, into: &accumulators, weights: &weights, window: window,
+                       mean: mean, standardDeviation: standardDeviation, scaled: &scaled)
+    }
+
+    private static func accumulate(_ output: MLMultiArray, into accumulators: inout [[Float]],
+                                   weights: inout [Float], window: [Float], mean: Float,
+                                   standardDeviation: Float, scaled: inout [Float]) throws {
         guard output.shape.map(\.intValue) == [1, 4, 2, chunkSize],
               output.dataType == .float16 || output.dataType == .float32 else {
             throw DemucsError.conversionFailed("The model returned an unsupported audio tensor.")
@@ -592,11 +614,29 @@ public actor DemucsEngine {
         // property reads dominated this loop. Arithmetic order is unchanged.
         output.withUnsafeBytes { raw in
             window.withUnsafeBufferPointer { window in
+                var deviation = standardDeviation
+                var mean = stemMean
                 for stem in 0..<4 {
                     for channel in 0..<2 {
                         let offset = stem * strides[1] + channel * strides[2]
                         accumulators[stem * 2 + channel].withUnsafeMutableBufferPointer { target in
-                            if isFloat32 {
+                            if step == 1 {
+                                scaled.withUnsafeMutableBufferPointer { scaled in
+                                    if isFloat32 {
+                                        let samples = raw.baseAddress!.assumingMemoryBound(to: Float.self)
+                                        scaled.baseAddress!.update(from: samples + offset, count: chunkSize)
+                                    } else {
+                                        let samples = raw.baseAddress!.assumingMemoryBound(to: Float16.self)
+                                        for i in 0..<chunkSize { scaled[i] = Float(samples[offset + i]) }
+                                    }
+                                    vDSP_vsmul(scaled.baseAddress!, 1, &deviation, scaled.baseAddress!, 1, vDSP_Length(chunkSize))
+                                    vDSP_vsadd(scaled.baseAddress!, 1, &mean, scaled.baseAddress!, 1, vDSP_Length(chunkSize))
+                                    // Separate multiply and add so accumulation matches the scalar rounding of
+                                    // (sample * std + mean) * window, rather than a fused multiply-add.
+                                    vDSP_vmul(scaled.baseAddress!, 1, window.baseAddress!, 1, scaled.baseAddress!, 1, vDSP_Length(chunkSize))
+                                    vDSP_vadd(target.baseAddress!, 1, scaled.baseAddress!, 1, target.baseAddress!, 1, vDSP_Length(chunkSize))
+                                }
+                            } else if isFloat32 {
                                 let samples = raw.baseAddress!.assumingMemoryBound(to: Float.self)
                                 for i in 0..<chunkSize {
                                     target[i] += (samples[offset + i * step] * standardDeviation + stemMean) * window[i]
@@ -612,7 +652,12 @@ public actor DemucsEngine {
                 }
             }
         }
-        for i in 0..<chunkSize { weights[i] += window[i] }
+        weights.withUnsafeMutableBufferPointer { weights in
+            window.withUnsafeBufferPointer { window in
+                vDSP_vadd(weights.baseAddress!, 1, window.baseAddress!, 1,
+                          weights.baseAddress!, 1, vDSP_Length(chunkSize))
+            }
+        }
     }
 
 }
