@@ -202,9 +202,11 @@ final class PerfFixTests: XCTestCase {
     func testLoopKeepsWrappingWhileThePlayerIsHidden() async throws {
         let engine = AudioEngineManager()
         await engine.loadTrack(try silentTrack(seconds: 6))
-        guard engine.isPlaying else {
+        do {
+            try Hardening.requirePlayback(engine)
+        } catch {
             engine.unloadTrack()
-            throw XCTSkip("No audio output device: \(engine.errorMessage ?? "playback did not start")")
+            throw error
         }
         // A 0.9 s region from 0.3 s to 1.2 s.
         engine.seek(toPercentage: 0.05)

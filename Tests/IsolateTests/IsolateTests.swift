@@ -75,10 +75,6 @@ final class IsolateTests: XCTestCase {
         }
     }
 
-
-    
-
-    
     func testFFTAnalyzerExecution() {
         let analyzer = FFTAnalyzer(fftSize: 1024)
         var buffer = [Float](repeating: 0, count: 1024)
@@ -227,13 +223,7 @@ final class IsolateTests: XCTestCase {
         engine.setHUDMode(-1)
         XCTAssertEqual(engine.activeHUDModeIndex, 4, "Index < 0 must be ignored")
     }
-    
 
-    
-
-    
-
-    
     @MainActor
     func testEqualizerDSPNodesAndBypassControls() {
         let engine = AudioEngineManager()
@@ -366,9 +356,7 @@ final class IsolateTests: XCTestCase {
         let gain = 20 * log10(Double(Hardening.peak(rendered.dropFirst(Int(frameCount) / 2)) / 0.4))
         XCTAssertEqual(gain, -6, accuracy: 1, "The stem EQ must be rendered into the file, not just stored")
     }
-    
 
-    
     func testHardwareThemeSwitchingAndTokenConsistency() {
         let themeManager = ThemeManager.shared
         // The shared theme outlives this test; later layout tests must see the one they started with.
@@ -430,11 +418,7 @@ final class IsolateTests: XCTestCase {
         }
         XCTAssertFalse(engine.isRunning)
     }
-    
 
-    
-
-    
     @MainActor
     func testTimePitchNodeTransparentBypassAndMasterLimiter() {
         let engine = AudioEngineManager()
