@@ -13,12 +13,18 @@ final class AudioMeterProcessor: @unchecked Sendable {
     private var magnitudes = [Float](repeating: 0, count: 512)
     private var channelMagnitudes = [Float](repeating: 0, count: 512)
     private var smoothed: [Float]
+    private var waveform: [Float]
+    private var publishedSpectrum: [Float]
+    private var publishedWaveform: [Float]
     private var lastUpdate: TimeInterval = 0
     private let bandCount: Int
 
     init(bandCount: Int) {
         self.bandCount = bandCount
         smoothed = Array(repeating: 0, count: bandCount)
+        publishedSpectrum = Array(repeating: 0, count: bandCount)
+        waveform = Array(repeating: 0.05, count: 30)
+        publishedWaveform = Array(repeating: 0.05, count: 30)
     }
 
     func process(_ buffer: AVAudioPCMBuffer) -> Reading? {
@@ -53,7 +59,7 @@ final class AudioMeterProcessor: @unchecked Sendable {
             let smoothing: Float = target > smoothed[band] ? 0.88 : 0.28
             smoothed[band] += (target - smoothed[band]) * smoothing
         }
-        var waveform = [Float](repeating: 0.05, count: 30)
+        for index in waveform.indices { waveform[index] = 0.05 }
         let blockSize = Int(buffer.frameLength) / waveform.count
         if blockSize > 0 {
             for index in waveform.indices {
@@ -70,6 +76,18 @@ final class AudioMeterProcessor: @unchecked Sendable {
             vDSP_maxmgv(channels[channel], 1, &channelPeak, vDSP_Length(buffer.frameLength))
             peak = max(peak, channelPeak)
         }
-        return Reading(spectrum: smoothed, waveform: waveform, peak: peak)
+        copy(smoothed, into: &publishedSpectrum)
+        copy(waveform, into: &publishedWaveform)
+        return Reading(spectrum: publishedSpectrum, waveform: publishedWaveform, peak: peak)
+    }
+
+    private func copy(_ source: [Float], into destination: inout [Float]) {
+        let count = min(source.count, destination.count)
+        destination.withUnsafeMutableBufferPointer { dest in
+            source.withUnsafeBufferPointer { src in
+                guard count > 0, let destBase = dest.baseAddress, let srcBase = src.baseAddress else { return }
+                destBase.update(from: srcBase, count: count)
+            }
+        }
     }
 }
