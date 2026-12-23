@@ -69,9 +69,11 @@ enum AudioExporter {
 
     /// The peak limiter's look-ahead delay in frames. `AVAudioNode.latency` reads 0 on
     /// macOS 15 before rendering starts, so measure it once with an impulse instead.
-    static let peakLimiterDelay: AVAudioFramePosition = measurePeakLimiterDelay() ?? 0
+    private static let measuredPeakLimiterDelay: AVAudioFramePosition? = measurePeakLimiterDelay()
+    static var peakLimiterDelay: AVAudioFramePosition { measuredPeakLimiterDelay ?? 0 }
 
     static func requiredPeakLimiterDelay() throws -> AVAudioFramePosition {
+        if let delay = measuredPeakLimiterDelay { return delay }
         guard let delay = measurePeakLimiterDelay() else {
             throw DemucsError.conversionFailed("The peak limiter delay could not be measured.")
         }

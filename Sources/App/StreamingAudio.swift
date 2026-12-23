@@ -32,28 +32,16 @@ enum StreamingAudio {
         let info = try sourceInfo(reference)
         // A stereo client format keeps only the first two channels of wider
         // sources, so decode every channel and downmix by speaker position.
-        var clientFormat = format
+        let clientFormat = try decodingFormat(of: reference, channels: info.format.mChannelsPerFrame)
         var downmix: AVAudioConverter?
         if info.format.mChannelsPerFrame > 2 {
-            let layout = try channelLayout(of: reference, channels: info.format.mChannelsPerFrame)
-            clientFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100,
-                                         interleaved: false, channelLayout: layout)
             guard let converter = AVAudioConverter(from: clientFormat, to: format) else {
                 throw DemucsError.invalidAudioFormat
             }
             converter.downmix = true
             downmix = converter
         }
-        var description = clientFormat.streamDescription.pointee
-        try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientDataFormat,
-                                         UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &description))
-        if let layout = clientFormat.channelLayout, downmix != nil {
-            // Codecs such as ALAC decode in their native order unless the client layout is explicit.
-            let size = MemoryLayout<AudioChannelLayout>.size
-                + max(0, Int(layout.layout.pointee.mNumberChannelDescriptions) - 1) * MemoryLayout<AudioChannelDescription>.size
-            try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientChannelLayout,
-                                             UInt32(size), layout.layout))
-        }
+        try configureClient(reference, format: clientFormat, channels: info.format.mChannelsPerFrame)
         guard let decoded = AVAudioPCMBuffer(pcmFormat: clientFormat, frameCapacity: 16_384),
               let buffer = downmix == nil ? decoded : AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384),
               let channels = buffer.floatChannelData else { throw DemucsError.invalidAudioFormat }
@@ -62,9 +50,10 @@ enum StreamingAudio {
         var sum = 0.0
         var sumSquares = 0.0
         var stereoSumSquares = 0.0
-        var left = [Double](repeating: 0, count: 16_384)
-        var right = [Double](repeating: 0, count: 16_384)
-        var mono = [Double](repeating: 0, count: 16_384)
+        let capacity = Int(buffer.frameCapacity)
+        var left = [Double](repeating: 0, count: capacity)
+        var right = [Double](repeating: 0, count: capacity)
+        var mono = [Double](repeating: 0, count: capacity)
         while true {
             try Task.checkCancellation()
             decoded.frameLength = decoded.frameCapacity
@@ -141,21 +130,8 @@ enum StreamingAudio {
         guard let reference else { throw DemucsError.invalidAudioFormat }
         defer { ExtAudioFileDispose(reference) }
         let info = try sourceInfo(reference)
-        var clientFormat = format
-        if info.format.mChannelsPerFrame > 2 {
-            let layout = try channelLayout(of: reference, channels: info.format.mChannelsPerFrame)
-            clientFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100,
-                                         interleaved: false, channelLayout: layout)
-        }
-        var description = clientFormat.streamDescription.pointee
-        try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientDataFormat,
-                                         UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &description))
-        if let layout = clientFormat.channelLayout, info.format.mChannelsPerFrame > 2 {
-            let size = MemoryLayout<AudioChannelLayout>.size
-                + max(0, Int(layout.layout.pointee.mNumberChannelDescriptions) - 1) * MemoryLayout<AudioChannelDescription>.size
-            try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientChannelLayout,
-                                             UInt32(size), layout.layout))
-        }
+        let clientFormat = try decodingFormat(of: reference, channels: info.format.mChannelsPerFrame)
+        try configureClient(reference, format: clientFormat, channels: info.format.mChannelsPerFrame)
         guard let decoded = AVAudioPCMBuffer(pcmFormat: clientFormat, frameCapacity: 16_384) else {
             throw DemucsError.invalidAudioFormat
         }
@@ -164,6 +140,27 @@ enum StreamingAudio {
         var frames = decoded.frameCapacity
         try check(ExtAudioFileRead(reference, &frames, decoded.mutableAudioBufferList))
         guard frames > 0 else { throw DemucsError.unreadableSource("The file contains no audio that could be decoded.") }
+    }
+
+    private static func decodingFormat(of reference: ExtAudioFileRef, channels: UInt32) throws -> AVAudioFormat {
+        guard channels > 2 else { return format }
+        let layout = try channelLayout(of: reference, channels: channels)
+        return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100,
+                             interleaved: false, channelLayout: layout)
+    }
+
+    private static func configureClient(_ reference: ExtAudioFileRef, format clientFormat: AVAudioFormat,
+                                        channels: UInt32) throws {
+        var description = clientFormat.streamDescription.pointee
+        try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientDataFormat,
+                                         UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &description))
+        if channels > 2, let layout = clientFormat.channelLayout {
+            // Codecs such as ALAC decode in their native order unless the client layout is explicit.
+            let size = MemoryLayout<AudioChannelLayout>.size
+                + max(0, Int(layout.layout.pointee.mNumberChannelDescriptions) - 1) * MemoryLayout<AudioChannelDescription>.size
+            try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientChannelLayout,
+                                             UInt32(size), layout.layout))
+        }
     }
 
     private static func sourceInfo(_ reference: ExtAudioFileRef) throws -> (format: AudioStreamBasicDescription, frames: Int) {

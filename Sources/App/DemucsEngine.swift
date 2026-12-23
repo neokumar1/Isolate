@@ -477,6 +477,8 @@ public actor DemucsEngine {
         vDSP_hann_window(&window, vDSP_Length(chunkSize), Int32(vDSP_HANN_DENORM))
         var accumulators = (0..<8).map { _ in [Float](repeating: 0, count: chunkSize) }
         var weights = [Float](repeating: 0, count: chunkSize)
+        var scaled = [Float](repeating: 0, count: chunkSize)
+        var clamped = [Float](repeating: 0, count: hopSize)
         let inferenceStart = CACurrentMediaTime()
         var recentChunks: [Double] = []
         var lastChunkEnd = inferenceStart
@@ -499,25 +501,26 @@ public actor DemucsEngine {
                 throw DemucsError.conversionFailed("The model did not return separated audio.")
             }
             try Self.accumulate(output, into: &accumulators, weights: &weights, window: window,
-                                mean: stats.mean, standardDeviation: stats.standardDeviation)
+                                mean: stats.mean, standardDeviation: stats.standardDeviation, scaled: &scaled)
             let first = max(0, -sourceStart)
             let end = min(hopSize, stats.frames - sourceStart)
             if end > first {
                 let hopCount = end - first
                 outputBuffer.frameLength = AVAudioFrameCount(hopCount)
                 var floor: Float = 1e-5
-                var clamped = [Float](repeating: 0, count: hopCount)
+                weights.withUnsafeBufferPointer { weight in
+                    clamped.withUnsafeMutableBufferPointer { clamped in
+                        vDSP_vthr(weight.baseAddress! + first, 1, &floor,
+                                  clamped.baseAddress!, 1, vDSP_Length(hopCount))
+                    }
+                }
                 for stem in 0..<4 {
                     for channel in 0..<2 {
                         let samples = outputBuffer.floatChannelData![channel]
                         accumulators[stem * 2 + channel].withUnsafeBufferPointer { acc in
-                            weights.withUnsafeBufferPointer { weight in
-                                clamped.withUnsafeMutableBufferPointer { clamped in
-                                    vDSP_vthr(weight.baseAddress! + first, 1, &floor,
-                                              clamped.baseAddress!, 1, vDSP_Length(hopCount))
-                                    vDSP_vdiv(clamped.baseAddress!, 1, acc.baseAddress! + first, 1,
-                                              samples, 1, vDSP_Length(hopCount))
-                                }
+                            clamped.withUnsafeBufferPointer { clamped in
+                                vDSP_vdiv(clamped.baseAddress!, 1, acc.baseAddress! + first, 1,
+                                          samples, 1, vDSP_Length(hopCount))
                             }
                         }
                         for i in 0..<hopCount {
@@ -589,6 +592,14 @@ public actor DemucsEngine {
     static func accumulate(_ output: MLMultiArray, into accumulators: inout [[Float]],
                            weights: inout [Float], window: [Float], mean: Float,
                            standardDeviation: Float) throws {
+        var scaled = [Float](repeating: 0, count: chunkSize)
+        try accumulate(output, into: &accumulators, weights: &weights, window: window,
+                       mean: mean, standardDeviation: standardDeviation, scaled: &scaled)
+    }
+
+    private static func accumulate(_ output: MLMultiArray, into accumulators: inout [[Float]],
+                                   weights: inout [Float], window: [Float], mean: Float,
+                                   standardDeviation: Float, scaled: inout [Float]) throws {
         guard output.shape.map(\.intValue) == [1, 4, 2, chunkSize],
               output.dataType == .float16 || output.dataType == .float32 else {
             throw DemucsError.conversionFailed("The model returned an unsupported audio tensor.")
@@ -603,7 +614,6 @@ public actor DemucsEngine {
         // property reads dominated this loop. Arithmetic order is unchanged.
         output.withUnsafeBytes { raw in
             window.withUnsafeBufferPointer { window in
-                var scaled = [Float](repeating: 0, count: chunkSize)
                 var deviation = standardDeviation
                 var mean = stemMean
                 for stem in 0..<4 {
