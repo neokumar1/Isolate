@@ -24,7 +24,7 @@ Isolate never downloads a model by itself.
 
 ## A file won't import
 
-Isolate imports MP3, WAV, FLAC, M4A (AAC or ALAC), AIFF, AIFC and CAF files through macOS's own decoders. It can't import DRM-protected files such as Apple Music downloads, OGG or Opus, or files with more than 8 channels. Renaming a file's extension does not convert it.
+Isolate imports MP3, WAV, FLAC, M4A (AAC or ALAC), AAC, AIFF, AIF, AIFC and CAF files through macOS's own decoders. It can't import DRM-protected files such as Apple Music downloads, OGG or Opus, or files with more than 8 channels. Renaming a file's extension does not convert it.
 
 - **"The file is damaged, or its contents do not match its extension"** or **"The file could not be decoded"**: try playing the file in Music or QuickTime Player. If it doesn't play there either, export or download it again.
 - **"The file appears damaged or incomplete: only 2:10 of 4:05 could be decoded"**: a WAV, FLAC or ALAC file is shorter than its header says, usually from an interrupted copy or download. Get a complete copy.

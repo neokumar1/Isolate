@@ -35,7 +35,7 @@ VERSION="${RELEASE_URL##*/}"
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Could not work out the latest release from ${RELEASE_URL}."
 BASE_URL="$RELEASES/download/$VERSION"
 # Checksums first: a release without them is refused before the large download.
-curl -fsSL --retry 3 "$BASE_URL/SHA256SUMS.txt" -o "$WORK_DIR/SHA256SUMS.txt" 2>/dev/null \
+curl -fsSL --retry 3 "$BASE_URL/SHA256SUMS.txt" -o "$WORK_DIR/SHA256SUMS.txt" \
     || fail "Release ${VERSION} has no SHA256SUMS.txt, so it cannot be verified. Download Isolate.dmg from ${RELEASES} instead."
 EXPECTED=$(awk '$2 == "Isolate.dmg" && length($1) == 64 {print $1}' "$WORK_DIR/SHA256SUMS.txt")
 [[ -n "$EXPECTED" ]] || fail "Release ${VERSION} lists no checksum for Isolate.dmg."
