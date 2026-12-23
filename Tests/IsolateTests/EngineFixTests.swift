@@ -65,13 +65,16 @@ final class EngineFixTests: XCTestCase {
         let report = engine.lastStartReport.map {
             "attempts \($0.attempts), lead \(String(format: "%.3f", $0.lead)) s, calls \(String(format: "%.3f", $0.callDuration)) s, together \($0.startedTogether), timeline \($0.usedRenderTimeline), watchdog restarts \($0.watchdogRestarts)"
         } ?? "no start report"
-        // Hosted virtual or silent outputs can drop the render timeline after a seek or a
-        // watchdog restart, and a loaded runner can also spend seconds in play(at:). Stem
-        // timing cannot be judged on those starts. A start that still used the timeline
-        // keeps the 0.06 ceiling, including on a real Mac.
-        if let start = engine.lastStartReport, !start.usedRenderTimeline,
-           start.callDuration > 0.5 || start.watchdogRestarts > 0 || label.contains("seek") {
-            throw XCTSkip("\(label): this host's audio output is not rendering in real time (\(report))")
+        // A loaded runner that spends seconds in play(at:) is not rendering in real time.
+        // Hosted CI can also drop the render timeline after a seek or watchdog restart on
+        // virtual or silent output. Local real-Mac runs still judge those host-time starts
+        // against the 0.06 ceiling, including the historical ~1-in-5 seek misalignment.
+        if let start = engine.lastStartReport, !start.usedRenderTimeline {
+            let hostedTimelineLoss = ProcessInfo.processInfo.environment["CI"] != nil
+                && (start.watchdogRestarts > 0 || label.contains("seek"))
+            if start.callDuration > 0.5 || hostedTimelineLoss {
+                throw XCTSkip("\(label): this host's audio output is not rendering in real time (\(report))")
+            }
         }
         // Every stem must be audible on its own, or silence would prove nothing.
         for (index, peak) in reading.stems.enumerated() {
