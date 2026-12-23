@@ -1,11 +1,9 @@
 @preconcurrency import AVFoundation
 import Observation
-import SwiftUI
 import SwiftData
-import Accelerate
 import AppKit
 import UniformTypeIdentifiers
-import os
+import Darwin
 
 public struct TrackData: Sendable {
     public let id: String
@@ -95,18 +93,106 @@ public final class MasterMeter {
     }
 }
 
+/// Lock-free flag for the audio tap (reader) and the main actor (writer).
+private final class AtomicFlag: @unchecked Sendable {
+    private var bits: Int32
+
+    init(_ value: Bool) {
+        bits = value ? 1 : 0
+    }
+
+    func load() -> Bool {
+        OSAtomicAdd32Barrier(0, &bits) != 0
+    }
+
+    func store(_ value: Bool) {
+        let desired: Int32 = value ? 1 : 0
+        while true {
+            let current = bits
+            if current == desired { return }
+            if OSAtomicCompareAndSwap32Barrier(current, desired, &bits) { return }
+        }
+    }
+
+    /// Sets the flag and returns whether it was already set.
+    func exchangeTrue() -> Bool {
+        while true {
+            let current = bits
+            if current != 0 { return true }
+            if OSAtomicCompareAndSwap32Barrier(0, 1, &bits) { return false }
+        }
+    }
+}
+
+/// Single-producer snapshot from one tap to the main actor. A reading is dropped
+/// when the previous snapshot has not been drained yet.
+private final class MeterReadingHandoff: @unchecked Sendable {
+    private var spectrum: [Float]
+    private var waveform: [Float]
+    private var peak: Float = 0
+    private let occupied = AtomicFlag(false)
+    private let drainQueued = AtomicFlag(false)
+    var drain: (() -> Void)?
+
+    init(bandCount: Int) {
+        spectrum = Array(repeating: 0, count: bandCount)
+        waveform = Array(repeating: MasterMeter.waveformFloor, count: 30)
+    }
+
+    var isOccupied: Bool { occupied.load() }
+
+    func offer(_ reading: AudioMeterProcessor.Reading) -> Bool {
+        if occupied.load() { return false }
+        copy(reading.spectrum, into: &spectrum)
+        copy(reading.waveform, into: &waveform)
+        peak = reading.peak
+        occupied.store(true)
+        return true
+    }
+
+    func scheduleDrain() {
+        guard let drain, !drainQueued.exchangeTrue() else { return }
+        DispatchQueue.main.async(execute: drain)
+    }
+
+    func take() -> AudioMeterProcessor.Reading? {
+        drainQueued.store(false)
+        guard occupied.load() else {
+            rescheduleIfNeeded()
+            return nil
+        }
+        // Copy before releasing the slot so the tap cannot overwrite a live snapshot.
+        let reading = AudioMeterProcessor.Reading(spectrum: Array(spectrum), waveform: Array(waveform), peak: peak)
+        occupied.store(false)
+        rescheduleIfNeeded()
+        return reading
+    }
+
+    private func rescheduleIfNeeded() {
+        if occupied.load() { scheduleDrain() }
+    }
+
+    private func copy(_ source: [Float], into destination: inout [Float]) {
+        let count = min(source.count, destination.count)
+        destination.withUnsafeMutableBufferPointer { dest in
+            source.withUnsafeBufferPointer { src in
+                guard count > 0, let destBase = dest.baseAddress, let srcBase = src.baseAddress else { return }
+                destBase.update(from: srcBase, count: count)
+            }
+        }
+    }
+}
+
 public struct EQPreset: Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
-    public let targetStemName: String // "VOCALS", "DRUMS", "BASS", "OTHER", "MASTER", "ALL"
     public let lowGain: Float
     public let midGain: Float
     public let highGain: Float
-    
-    public init(id: String, name: String, targetStemName: String, lowGain: Float, midGain: Float, highGain: Float) {
+
+    public init(id: String, name: String, lowGain: Float, midGain: Float, highGain: Float) {
         self.id = id
         self.name = name
-        self.targetStemName = targetStemName
         self.lowGain = lowGain
         self.midGain = midGain
         self.highGain = highGain
@@ -321,7 +407,8 @@ public final class AudioEngineManager {
     public var currentPlaybackTimeSeconds: Double? {
         guard fileVocals != nil,
               let lastTime = vocalPlayer.lastRenderTime,
-              let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime) else {
+              let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime),
+              playerTime.sampleTime >= 0 else {
             return (playbackProgress > 0 && totalTrackDuration != nil) ? (playbackProgress * totalTrackDuration!) : 0.0
         }
         let elapsedFrames = Double(playerTime.sampleTime) + Double(seekFrameOffset)
@@ -361,27 +448,27 @@ public final class AudioEngineManager {
     public var vocalEQLow: Float = 0.0 { didSet { updateEQNode(vocalEQ, low: vocalEQLow, mid: vocalEQMid, high: vocalEQHigh) } }
     public var vocalEQMid: Float = 0.0 { didSet { updateEQNode(vocalEQ, low: vocalEQLow, mid: vocalEQMid, high: vocalEQHigh) } }
     public var vocalEQHigh: Float = 0.0 { didSet { updateEQNode(vocalEQ, low: vocalEQLow, mid: vocalEQMid, high: vocalEQHigh) } }
-    public var vocalEQBypassed: Bool = false { didSet { updateEQBypass(vocalEQ, isBypassed: vocalEQBypassed || isGlobalEQBypassed) } }
+    public var vocalEQBypassed: Bool = false { didSet { refreshEQBypass(vocalEQ) } }
     
     public var drumEQLow: Float = 0.0 { didSet { updateEQNode(drumEQ, low: drumEQLow, mid: drumEQMid, high: drumEQHigh) } }
     public var drumEQMid: Float = 0.0 { didSet { updateEQNode(drumEQ, low: drumEQLow, mid: drumEQMid, high: drumEQHigh) } }
     public var drumEQHigh: Float = 0.0 { didSet { updateEQNode(drumEQ, low: drumEQLow, mid: drumEQMid, high: drumEQHigh) } }
-    public var drumEQBypassed: Bool = false { didSet { updateEQBypass(drumEQ, isBypassed: drumEQBypassed || isGlobalEQBypassed) } }
+    public var drumEQBypassed: Bool = false { didSet { refreshEQBypass(drumEQ) } }
     
     public var bassEQLow: Float = 0.0 { didSet { updateEQNode(bassEQ, low: bassEQLow, mid: bassEQMid, high: bassEQHigh) } }
     public var bassEQMid: Float = 0.0 { didSet { updateEQNode(bassEQ, low: bassEQLow, mid: bassEQMid, high: bassEQHigh) } }
     public var bassEQHigh: Float = 0.0 { didSet { updateEQNode(bassEQ, low: bassEQLow, mid: bassEQMid, high: bassEQHigh) } }
-    public var bassEQBypassed: Bool = false { didSet { updateEQBypass(bassEQ, isBypassed: bassEQBypassed || isGlobalEQBypassed) } }
+    public var bassEQBypassed: Bool = false { didSet { refreshEQBypass(bassEQ) } }
     
     public var otherEQLow: Float = 0.0 { didSet { updateEQNode(otherEQ, low: otherEQLow, mid: otherEQMid, high: otherEQHigh) } }
     public var otherEQMid: Float = 0.0 { didSet { updateEQNode(otherEQ, low: otherEQLow, mid: otherEQMid, high: otherEQHigh) } }
     public var otherEQHigh: Float = 0.0 { didSet { updateEQNode(otherEQ, low: otherEQLow, mid: otherEQMid, high: otherEQHigh) } }
-    public var otherEQBypassed: Bool = false { didSet { updateEQBypass(otherEQ, isBypassed: otherEQBypassed || isGlobalEQBypassed) } }
+    public var otherEQBypassed: Bool = false { didSet { refreshEQBypass(otherEQ) } }
     
     public var masterEQLow: Float = 0.0 { didSet { updateEQNode(masterEQ, low: masterEQLow, mid: masterEQMid, high: masterEQHigh) } }
     public var masterEQMid: Float = 0.0 { didSet { updateEQNode(masterEQ, low: masterEQLow, mid: masterEQMid, high: masterEQHigh) } }
     public var masterEQHigh: Float = 0.0 { didSet { updateEQNode(masterEQ, low: masterEQLow, mid: masterEQMid, high: masterEQHigh) } }
-    public var masterEQBypassed: Bool = false { didSet { updateEQBypass(masterEQ, isBypassed: masterEQBypassed || isGlobalEQBypassed) } }
+    public var masterEQBypassed: Bool = false { didSet { refreshEQBypass(masterEQ) } }
     
     public var isGlobalEQBypassed: Bool = false {
         didSet {
@@ -393,8 +480,6 @@ public final class AudioEngineManager {
         }
     }
     
-    public var shouldBakeEQOnExport: Bool = true
-    
     private func updateEQNode(_ eq: AVAudioUnitEQ, low: Float, mid: Float, high: Float) {
         guard eq.bands.count >= 3 else { return }
         eq.bands[0].gain = low
@@ -402,11 +487,7 @@ public final class AudioEngineManager {
         eq.bands[2].gain = high
         refreshEQBypass(eq)
     }
-    
-    private func updateEQBypass(_ eq: AVAudioUnitEQ, isBypassed: Bool) {
-        refreshEQBypass(eq)
-    }
-    
+
     private func refreshEQBypass(_ eq: AVAudioUnitEQ) {
         let isUserBypassed: Bool
         let isFlat: Bool
@@ -502,13 +583,13 @@ public final class AudioEngineManager {
     }
     
     public static let factoryPresets: [EQPreset] = [
-        EQPreset(id: "flat", name: "FLAT / RESET", targetStemName: "ALL", lowGain: 0.0, midGain: 0.0, highGain: 0.0),
-        EQPreset(id: "vocal_air", name: "VOCAL AIR & SHEEN", targetStemName: "VOCALS", lowGain: -2.5, midGain: 1.5, highGain: 4.0),
-        EQPreset(id: "vocal_demud", name: "DE-MUD VOCALS", targetStemName: "VOCALS", lowGain: -4.0, midGain: -3.0, highGain: 1.0),
-        EQPreset(id: "bass_thump", name: "SUB BASS THUMP", targetStemName: "BASS", lowGain: 3.5, midGain: -2.0, highGain: -4.0),
-        EQPreset(id: "drum_punch", name: "SNARE & KICK PUNCH", targetStemName: "DRUMS", lowGain: 2.5, midGain: -1.5, highGain: 3.0),
-        EQPreset(id: "inst_bright", name: "INSTRUMENTAL BRIGHT", targetStemName: "OTHER", lowGain: -1.5, midGain: 1.0, highGain: 3.5),
-        EQPreset(id: "master_warmth", name: "MASTER ANALOG WARMTH", targetStemName: "MASTER", lowGain: 1.5, midGain: -0.5, highGain: 1.0)
+        EQPreset(id: "flat", name: "FLAT / RESET", lowGain: 0.0, midGain: 0.0, highGain: 0.0),
+        EQPreset(id: "vocal_air", name: "VOCAL AIR & SHEEN", lowGain: -2.5, midGain: 1.5, highGain: 4.0),
+        EQPreset(id: "vocal_demud", name: "DE-MUD VOCALS", lowGain: -4.0, midGain: -3.0, highGain: 1.0),
+        EQPreset(id: "bass_thump", name: "SUB BASS THUMP", lowGain: 3.5, midGain: -2.0, highGain: -4.0),
+        EQPreset(id: "drum_punch", name: "SNARE & KICK PUNCH", lowGain: 2.5, midGain: -1.5, highGain: 3.0),
+        EQPreset(id: "inst_bright", name: "INSTRUMENTAL BRIGHT", lowGain: -1.5, midGain: 1.0, highGain: 3.5),
+        EQPreset(id: "master_warmth", name: "MASTER ANALOG WARMTH", lowGain: 1.5, midGain: -0.5, highGain: 1.0)
     ]
     
     public func applyEQPreset(_ preset: EQPreset, to index: Int) {
@@ -520,7 +601,6 @@ public final class AudioEngineManager {
     /// One meter per stem in model order: vocals, drums, bass, other.
     public let stemMeters: [StemMeter] = (0..<4).map { _ in StemMeter(bandCount: 7) }
     public let masterMeter = MasterMeter()
-    public var originalWaveformAmplitudes: [Float] = Array(repeating: 0.05, count: 30)
 
     // MARK: - Player Visibility
     /// False while the player window cannot be seen: the app is hidden, or the window is
@@ -529,12 +609,12 @@ public final class AudioEngineManager {
     /// windows. Audio, loop wraps and Now Playing carry on, and `playbackProgress` stays current.
     @ObservationIgnored public private(set) var isUIVisible = true
     /// Mirrors `isUIVisible` for the meter taps, which run off the main actor.
-    @ObservationIgnored private let meterTapsEnabled = OSAllocatedUnfairLock(initialState: true)
+    @ObservationIgnored private let meterTapsEnabled = AtomicFlag(true)
 
     public func setUIVisible(_ visible: Bool) {
         guard visible != isUIVisible else { return }
         isUIVisible = visible
-        meterTapsEnabled.withLock { $0 = visible }
+        meterTapsEnabled.store(visible)
         if visible {
             // Show the current position now rather than on the next timer tick.
             withMutation(keyPath: \.playbackProgress) {}
@@ -547,13 +627,12 @@ public final class AudioEngineManager {
 
     // MARK: - Splitting & Progress State
     public var isSplitting = false
-    public var isCompilingModel = false
     public var splitProgress = 0.0
     public var currentChunkNumber = 0
     public var totalChunkCount = 0
     public var etaRemainingString = "00:05"
     public var splitStatusMessage: String = "ANALYZING STEMS..."
-    public static var systemChipName: String {
+    public static let systemChipName: String = {
         var size = 0
         sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
         if size > 0 {
@@ -565,7 +644,7 @@ public final class AudioEngineManager {
             }
         }
         return "APPLE SILICON"
-    }
+    }()
     
     public var liveSpeedSubtitle: String = "ON-DEVICE CORE ML PROCESSING"
     
@@ -615,30 +694,27 @@ public final class AudioEngineManager {
         engine.attach(timePitchNode)
         engine.attach(masterLimiter)
         
-        // Bypass time/pitch processing at unity rate and zero pitch.
-        timePitchNode.overlap = 32.0 // Time/pitch analysis overlap
-        timePitchNode.bypass = true  // Bit-transparent bypass when at root pitch and 1.0x rate
-        
-        // Connect players through 3-Band EQs into channel mixers
+        // Time/pitch stays bypassed at unity rate and zero pitch so the default path is bit-transparent.
+        timePitchNode.overlap = 32.0
+        timePitchNode.bypass = true
+
         engine.connect(vocalPlayer, to: vocalEQ, format: StreamingAudio.format)
         engine.connect(vocalEQ, to: vocalMixer, format: StreamingAudio.format)
-        
+
         engine.connect(drumPlayer, to: drumEQ, format: StreamingAudio.format)
         engine.connect(drumEQ, to: drumMixer, format: StreamingAudio.format)
-        
+
         engine.connect(bassPlayer, to: bassEQ, format: StreamingAudio.format)
         engine.connect(bassEQ, to: bassMixer, format: StreamingAudio.format)
-        
+
         engine.connect(otherPlayer, to: otherEQ, format: StreamingAudio.format)
         engine.connect(otherEQ, to: otherMixer, format: StreamingAudio.format)
-        
-        // Connect channel mixers into the stems sum mixer
+
         engine.connect(vocalMixer, to: stemsSumMixer, format: StreamingAudio.format)
         engine.connect(drumMixer, to: stemsSumMixer, format: StreamingAudio.format)
         engine.connect(bassMixer, to: stemsSumMixer, format: StreamingAudio.format)
         engine.connect(otherMixer, to: stemsSumMixer, format: StreamingAudio.format)
-        
-        // Connect stemsSumMixer through timePitchNode to masterEQ to masterLimiter to main mixer
+
         engine.connect(stemsSumMixer, to: comparisonMixer, format: StreamingAudio.format)
         engine.connect(originalPlayer, to: comparisonMixer, format: StreamingAudio.format)
         engine.connect(comparisonMixer, to: timePitchNode, format: StreamingAudio.format)
@@ -668,12 +744,16 @@ public final class AudioEngineManager {
     private func installMeter(on node: AVAudioNode, stem: Int?) {
         let processor = AudioMeterProcessor(bandCount: stem == nil ? 32 : 7)
         let isEnabled = meterTapsEnabled
-        node.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+        let handoff = MeterReadingHandoff(bandCount: stem == nil ? 32 : 7)
+        handoff.drain = { [weak self, weak handoff] in
+            guard let handoff, let reading = handoff.take() else { return }
+            self?.deliverMeterReading(reading, stem: stem)
+        }
+        node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
             // Skip the analysis while the player cannot be seen.
-            guard isEnabled.withLock({ $0 }), let reading = processor.process(buffer) else { return }
-            Task { @MainActor [weak self] in
-                self?.deliverMeterReading(reading, stem: stem)
-            }
+            guard isEnabled.load(), !handoff.isOccupied, let reading = processor.process(buffer) else { return }
+            guard handoff.offer(reading) else { return }
+            handoff.scheduleDrain()
         }
     }
 
@@ -940,7 +1020,6 @@ public final class AudioEngineManager {
     }
     
     private func clearVisualizers() {
-        originalWaveformAmplitudes = Array(repeating: 0.05, count: 30)
         clearMeters()
     }
 
@@ -1034,7 +1113,6 @@ public final class AudioEngineManager {
         metadataTask?.cancel()
         analysisTask?.cancel()
         metadataRequestID = UUID()
-        // 1. Hard stop all audio players & invalidate playback timers
         vocalPlayer.stop()
         drumPlayer.stop()
         bassPlayer.stop()
@@ -1046,15 +1124,13 @@ public final class AudioEngineManager {
         isPlaying = false
         playbackClock.timer?.invalidate()
         playbackClock.timer = nil
-        
-        // 2. Clear all audio file references
+
         fileVocals = nil
         fileDrums = nil
         fileBass = nil
         fileOther = nil
         audioFile = nil
-        
-        // 3. Reset all playback state and metadata to default standby
+
         currentTrackID = nil
         currentTrackName = "NO TRACK LOADED"
         titleOverride = nil
@@ -1077,14 +1153,9 @@ public final class AudioEngineManager {
         loopStartProgress = 0.0
         loopEndProgress = 1.0
         isBypassed = false
-        
-        // 4. Reset stem volumes, pan, mutes, solos to default unity
+
         applyResetMix()
-        
-        // 5. Clear all visualizers
         clearVisualizers()
-        
-        // 6. Clear system Now Playing center
         NowPlayingManager.shared.clear()
     }
     
@@ -1373,7 +1444,7 @@ public final class AudioEngineManager {
         return [fileVocals, fileDrums, fileBass, fileOther].enumerated().compactMap { index, file in
             guard let file else { return nil }
             let gains = getStemEQ(index)
-            let useEQ = !isGlobalEQBypassed && !gains.isBypassed && (includeMix || shouldBakeEQOnExport)
+            let useEQ = !isGlobalEQBypassed && !gains.isBypassed
             let audible = anySolo ? soloed[index] : !muted[index]
             return AudioExporter.Source(url: file.url,
                 gain: includeMix ? (audible ? Float(volumes[index]) : 0) : 1,
@@ -1390,7 +1461,7 @@ public final class AudioEngineManager {
 
     /// Whether any stem file will have its channel EQ rendered in.
     var stemExportIncludesEQ: Bool {
-        guard shouldBakeEQOnExport, !isGlobalEQBypassed else { return false }
+        guard !isGlobalEQBypassed else { return false }
         return (0..<4).contains { index in
             let eq = getStemEQ(index)
             return !eq.isBypassed && (abs(eq.low) >= 0.01 || abs(eq.mid) >= 0.01 || abs(eq.high) >= 0.01)
@@ -1766,39 +1837,43 @@ public final class AudioEngineManager {
         }
     }
     
-    // High-precision 60Hz Playback Timer (16.6ms) for Instantaneous Time & Progress Sync (Active in Common RunLoop Modes)
     private func startPlaybackTimer() {
         playbackClock.timer?.invalidate()
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-            guard let self = self, self.isPlaying,
-                  let fVocals = self.fileVocals,
-                  let lastTime = self.vocalPlayer.lastRenderTime,
-                  let playerTime = self.vocalPlayer.playerTime(forNodeTime: lastTime) else { return }
-            
-            let elapsedFrames = Double(playerTime.sampleTime) + Double(self.seekFrameOffset)
-            let elapsed = max(0, elapsedFrames / playerTime.sampleRate)
-            let duration = Double(fVocals.length) / fVocals.processingFormat.sampleRate
-            guard duration > 0 else { return }
-            
-            let progress = max(0, min(1, elapsed / duration))
-            
-                if self.isLooping && progress >= self.loopEndProgress {
-                    self.seek(toPercentage: self.loopStartProgress, flushTail: false)
-                    return
-                }
-                
-                self.publishPlaybackPosition(progress: progress, elapsed: elapsed, duration: duration)
-                
-                let elapsedSecs = Int(min(duration, elapsed))
-                if elapsedSecs != self.lastSyncedNowPlayingSec {
-                    self.lastSyncedNowPlayingSec = elapsedSecs
-                    NowPlayingManager.shared.updateNowPlayingProgress(elapsed: elapsed, duration: duration)
-                }
+            MainActor.assumeIsolated {
+                self?.tickPlaybackTimer()
             }
         }
         RunLoop.main.add(t, forMode: .common)
         playbackClock.timer = t
+    }
+
+    private func tickPlaybackTimer() {
+        guard isPlaying,
+              let fVocals = fileVocals,
+              let lastTime = vocalPlayer.lastRenderTime,
+              let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime),
+              playerTime.sampleTime >= 0 else { return }
+
+        let elapsedFrames = Double(playerTime.sampleTime) + Double(seekFrameOffset)
+        let elapsed = max(0, elapsedFrames / playerTime.sampleRate)
+        let duration = Double(fVocals.length) / fVocals.processingFormat.sampleRate
+        guard duration > 0 else { return }
+
+        let progress = max(0, min(1, elapsed / duration))
+
+        if isLooping && progress >= loopEndProgress {
+            seek(toPercentage: loopStartProgress, flushTail: false)
+            return
+        }
+
+        publishPlaybackPosition(progress: progress, elapsed: elapsed, duration: duration)
+
+        let elapsedSecs = Int(min(duration, elapsed))
+        if elapsedSecs != lastSyncedNowPlayingSec {
+            lastSyncedNowPlayingSec = elapsedSecs
+            NowPlayingManager.shared.updateNowPlayingProgress(elapsed: elapsed, duration: duration)
+        }
     }
     
     /// The timer's position update. While the player cannot be seen only the stored position
@@ -1823,7 +1898,7 @@ public final class AudioEngineManager {
 
     private func updateTimeDisplay(elapsed: Double, duration: Double) {
         let times = Self.playbackTimecodes(elapsed: elapsed, duration: duration)
-        currentTimeString = times.compact
+        if currentTimeString != times.compact { currentTimeString = times.compact }
         detailedTimecode = times.detailed
     }
 
