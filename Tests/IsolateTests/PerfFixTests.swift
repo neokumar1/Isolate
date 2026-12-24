@@ -202,22 +202,73 @@ final class PerfFixTests: XCTestCase {
     func testLoopKeepsWrappingWhileThePlayerIsHidden() async throws {
         let engine = AudioEngineManager()
         await engine.loadTrack(try silentTrack(seconds: 6))
-        guard engine.isPlaying else {
+        try Hardening.requirePlayback(engine)
+        defer {
+            engine.setUIVisible(true)
             engine.unloadTrack()
-            throw XCTSkip("No audio output device: \(engine.errorMessage ?? "playback did not start")")
         }
         // A 0.9 s region from 0.3 s to 1.2 s.
         engine.seek(toPercentage: 0.05)
+        XCTAssertEqual(engine.playbackProgress, 0.05, accuracy: 1e-9)
         engine.setLoopStart(0.05)
         engine.setLoopEnd(0.2)
+        XCTAssertTrue(engine.isLooping)
+        XCTAssertEqual(engine.loopStartProgress, 0.05, accuracy: 1e-9)
+        XCTAssertEqual(engine.loopEndProgress, 0.2, accuracy: 1e-9)
         engine.setUIVisible(false)
-        try await Task.sleep(for: .milliseconds(2000))
+
+        var previous = engine.playbackProgress
+        var minProgress = previous
+        var maxProgress = previous
+        var sawAdvance = false
+        var sawWrap = false
+        // Poll instead of a single snapshot: a start lead used to publish 0, and a
+        // seek to 0.05 already satisfied `progress > 0` even if the hidden timer stalled.
+        let wrapped = await Hardening.wait(timeout: .seconds(4), interval: .milliseconds(10)) {
+            let progress = engine.playbackProgress
+            minProgress = min(minProgress, progress)
+            maxProgress = max(maxProgress, progress)
+            if progress > previous + 0.002 { sawAdvance = true }
+            if sawAdvance && progress + 0.02 < previous { sawWrap = true }
+            previous = progress
+            return sawWrap && engine.isPlaying && progress >= 0.049 && progress < 0.21
+        }
         XCTAssertTrue(engine.isPlaying)
-        // Without wrapping, 2 s of playback from 0.3 s would be at 2.3 s (progress 0.38).
+        XCTAssertGreaterThanOrEqual(minProgress, 0.049, "Hidden playback rewound behind the loop start: \(minProgress)")
+        XCTAssertLessThan(maxProgress, 0.21, "The timer must keep wrapping A-B loops while hidden")
+        XCTAssertTrue(sawAdvance, "The hidden timer never advanced playbackProgress")
+        XCTAssertTrue(wrapped && sawWrap, "The hidden player never wrapped the A-B loop")
         XCTAssertGreaterThan(engine.playbackProgress, 0)
         XCTAssertLessThan(engine.playbackProgress, 0.21, "The timer must keep wrapping A-B loops while hidden")
-        engine.setUIVisible(true)
-        engine.unloadTrack()
+    }
+
+    func testScheduledStartKeepsTheSeekPositionUntilPlaybackBegins() async throws {
+        let engine = AudioEngineManager()
+        await engine.loadTrack(try silentTrack(seconds: 6))
+        try Hardening.requirePlayback(engine)
+        defer { engine.unloadTrack() }
+
+        // 0.001 × 6 s = 6 ms, shorter than the usual three-cycle start lead.
+        // A timer tick in that window used to publish progress 0.
+        engine.seek(toPercentage: 0.001)
+        XCTAssertEqual(engine.playbackProgress, 0.001, accuracy: 1e-9)
+        XCTAssertGreaterThan(engine.currentPlaybackTimeSeconds ?? -1, 0,
+                             "The player clock must stay at the seek point while the start is pending")
+        var minProgress = engine.playbackProgress
+        var minTime = engine.currentPlaybackTimeSeconds ?? -1
+        let deadline = ContinuousClock().now + .milliseconds(150)
+        while ContinuousClock().now < deadline {
+            await Task.yield()
+            minProgress = min(minProgress, engine.playbackProgress)
+            minTime = min(minTime, engine.currentPlaybackTimeSeconds ?? -1)
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        // Seek stores the requested percentage; the timer republishes the frame-
+        // quantized position (264 / 264_600 ≈ 0.0009977). That is not a rewind to 0.
+        XCTAssertGreaterThan(minProgress, 0.0009,
+                             "A pending start rewound playbackProgress to \(minProgress)")
+        XCTAssertGreaterThan(minTime, 0, "A pending start rewound the player clock to \(minTime)")
+        XCTAssertTrue(engine.isPlaying)
     }
 
     // MARK: - performance-4: spectrum Canvas
