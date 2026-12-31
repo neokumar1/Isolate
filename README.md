@@ -65,7 +65,7 @@ If you open Isolate straight from the disk image, it offers to move itself into 
 **Separate**
 
 - Four stems, always in the same order: vocals, drums, bass and other. HTDemucs runs through Core ML on your Mac. Isolate has no account, analytics or network features of its own.
-- Import files or whole folders with ⌘O or by dragging them onto the window. MP3, WAV, FLAC, M4A (AAC or ALAC), AIFF and CAF are supported. Surround files are downmixed to stereo, and iCloud Drive files that aren't on your Mac yet are downloaded first.
+- Import files or whole folders with ⌘O or by dragging them onto the window. MP3, WAV, FLAC, M4A (AAC or ALAC), AAC, AIFF, AIF, AIFC and CAF are supported. Surround files are downmixed to stereo, and iCloud Drive files that aren't on your Mac yet are downloaded first.
 - While a song separates, Isolate shows the file name, chunk count and measured speed. Its approximate time remaining uses the last completed import on this Mac during model loading and decoding, then adjusts to the current song's recent processing speed. On the first import it calibrates before showing a time. You can cancel one song or a whole batch, and if you allow notifications, Isolate tells you when an import finishes while it is in the background.
 - Separated songs are cached by the file's exact contents. Importing the identical file again, even from a different folder, reuses its stems instead of separating it again; a copy with edited tags or artwork, or in another format, is separated again.
 

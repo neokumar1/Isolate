@@ -7,7 +7,7 @@ Isolate needs a Mac with Apple silicon (M1 or later) and macOS 14 Sonoma or late
 1. Download the latest [Isolate.dmg](https://github.com/neokumar1/Isolate/releases/latest/download/Isolate.dmg) (v1.3.0 or newer; about 160 MB). Earlier 1.2.x releases do not bundle the separation model.
 2. Open the disk image and drag **Isolate.app** onto its **Applications** shortcut. Quit a running copy before replacing it.
 3. Eject the disk image, open Isolate from Applications and follow the README's [First launch](README.md#first-launch) steps if macOS blocks it.
-4. Drag an MP3, WAV, FLAC, M4A, AAC, AIFF or CAF file or a folder onto the app window, or press **⌘O** to browse. Files with DRM, including Apple Music subscription downloads, are not supported.
+4. Drag an MP3, WAV, FLAC, M4A, AAC, AIFF, AIF, AIFC or CAF file or a folder onto the app window, or press **⌘O** to browse. Files with DRM, including Apple Music subscription downloads, are not supported.
 
 The app takes about 313 MB once installed, because the separation model is inside it (`Isolate.app/Contents/Resources/HTDemucs.mlmodelc`). Allow about 106 MB more per minute of audio you separate. Releases are ad-hoc signed and are not notarized by Apple. Approve Isolate in **System Settings › Privacy & Security** rather than disabling Gatekeeper or clearing quarantine attributes.
 

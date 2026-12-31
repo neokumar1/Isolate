@@ -1,6 +1,8 @@
 #!/bin/bash
 # Prints the app version from project.yml, the source of truth, after checking
-# that the checked-in Info.plist agrees. Given a tag, also requires v<version>.
+# that the checked-in Info.plist agrees. Given a tag, also requires v<version>
+# and that Casks/isolate.rb matches. Untagged CI skips the cask check because
+# the cask is updated only after the DMG is published.
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,11 +26,13 @@ PLIST_BUILD=$(plist_value CFBundleVersion)
 if [[ "$PLIST_VERSION" != "$VERSION" || "$PLIST_BUILD" != "$BUILD" ]]; then
     fail "Info.plist says ${PLIST_VERSION:-nothing} (${PLIST_BUILD:-nothing}) but project.yml says ${VERSION} (${BUILD}). Run xcodegen generate and commit Info.plist."
 fi
-CASK_VERSION=$(sed -nE 's/^[[:space:]]*version[[:space:]]+"([^"]+)".*/\1/p' "$PROJECT_DIR/Casks/isolate.rb" | head -n 1)
-if [[ "$CASK_VERSION" != "$VERSION" ]]; then
-    fail "Casks/isolate.rb says ${CASK_VERSION:-nothing} but project.yml says ${VERSION}."
-fi
-if [[ $# -gt 0 && "$1" != "v${VERSION}" ]]; then
-    fail "Release tag $1 does not match app version ${VERSION} in project.yml. Tag v${VERSION}, or update project.yml and regenerate first."
+if [[ $# -gt 0 ]]; then
+    CASK_VERSION=$(sed -nE 's/^[[:space:]]*version[[:space:]]+"([^"]+)".*/\1/p' "$PROJECT_DIR/Casks/isolate.rb" | head -n 1)
+    if [[ "$CASK_VERSION" != "$VERSION" ]]; then
+        fail "Casks/isolate.rb says ${CASK_VERSION:-nothing} but project.yml says ${VERSION}."
+    fi
+    if [[ "$1" != "v${VERSION}" ]]; then
+        fail "Release tag $1 does not match app version ${VERSION} in project.yml. Tag v${VERSION}, or update project.yml and regenerate first."
+    fi
 fi
 printf '%s\n' "$VERSION"

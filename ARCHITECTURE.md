@@ -26,13 +26,14 @@ Isolate is an Apple Silicon macOS app using SwiftUI, SwiftData, AVFoundation, Co
 2. Take the single separation slot and sweep `.partial-*` and `.backup-*` folders left in the cache by an interrupted run. The same sweep runs at launch, and is skipped while a separation is running.
 3. If the source is an evicted iCloud Drive file, request it and wait, cancellably, with no invented percentage. Without a network connection the import fails after about two seconds with a clear message.
 4. Hash the source bytes with the pipeline version (`Isolate-streaming-v5`). Reuse only complete, consistent caches.
-5. Before loading the model, compare the space the result needs (frames × 8 bytes × 5 files, plus 64 MiB) with the volume's available capacity, and fail with the numbers if it is short. The check is skipped when the length or capacity is unknown.
-6. Wait for the shared model load. Cancelling the import ends the wait at once; the load finishes in the background and the next import reuses it.
-7. Decode a float WAV original into a `.partial-<UUID>` staging directory, computing the mono mean and standard deviation in the same streaming pass.
-8. Process reflected ten-second windows at five-second hops. Accumulate only the active overlap and write finished hops immediately.
-9. Close and validate the four stems and the original, then publish the directory, moving any invalid existing cache aside first. Cancellation or failure removes the unfinished generation.
-10. Install the validated audio into the player and insert or update the SwiftData record. A reimport deletes the stem folder it replaced when the cache owns it and no other entry references it. Failures are collected into one summary for the batch; save errors take priority.
-11. Release the model 60 seconds after the last separation. A batch keeps it loaded, because each file starts before the timer fires.
+5. Before loading the model, compare the space the result needs (frames × 8 bytes × 5 files, plus 64 MiB) with the volume's available capacity, and fail with the numbers if it is short. When an existing cache generation is being replaced, `StemCache.ensureSpace(replacing:)` also counts that generation's size (or another full generation if the size is unknown). The check is skipped when the length or capacity is unknown.
+6. Probe the first decode block with `StreamingAudio.probeFirstBlock` so a file that opens but yields no audio fails before the model loads.
+7. Wait for the shared model load. Cancelling the import ends the wait at once; the load finishes in the background and the next import reuses it.
+8. Decode a float WAV original into a `.partial-<UUID>` staging directory, computing the mono mean and standard deviation in the same streaming pass.
+9. Process reflected ten-second windows at five-second hops. Accumulate only the active overlap and write finished hops immediately.
+10. Close and validate the four stems and the original, then publish the directory, moving any invalid existing cache aside first. Cancellation or failure removes the unfinished generation.
+11. Install the validated audio into the player and insert or update the SwiftData record. A reimport deletes the stem folder it replaced when the cache owns it and no other entry references it. Failures are collected into one summary for the batch; save errors take priority.
+12. Release the model 60 seconds after the last separation. A batch keeps it loaded, because each file starts before the timer fires.
 
 Memory for input and output audio is bounded by chunk size rather than track length. Core ML memory is separate and depends on the model and runtime; on the development Mac it measured 1.6–2.7 GB after inference. Temporary and final disk use still scale with track length.
 

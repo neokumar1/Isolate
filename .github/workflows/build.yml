@@ -65,35 +65,10 @@ jobs:
           key: isolate-model-${{ env.ISOLATE_MODEL_ARCHIVE_SHA256 }}
       - name: Fetch and validate the pinned model
         if: env.ISOLATE_MODEL_ARCHIVE_URL != '' && env.ISOLATE_MODEL_ARCHIVE_SHA256 != ''
+        env:
+          ISOLATE_MODEL_ARCHIVE: ${{ runner.temp }}/isolate-model-archive/HTDemucs-reference.zip
         run: |
-          ARCHIVE_DIR="${RUNNER_TEMP}/isolate-model-archive"
-          ARCHIVE="${ARCHIVE_DIR}/HTDemucs-reference.zip"
-          mkdir -p "$ARCHIVE_DIR"
-          EXPECTED=$(printf '%s' "$ISOLATE_MODEL_ARCHIVE_SHA256" | tr 'A-F' 'a-f')
-          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]] || { echo "Invalid model SHA-256." >&2; exit 1; }
-          if [[ -f "$ARCHIVE" ]]; then
-            ACTUAL=$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')
-            if [[ "$ACTUAL" != "$EXPECTED" ]]; then
-              echo "Cached model archive checksum mismatch; downloading again."
-              rm -f "$ARCHIVE"
-            fi
-          fi
-          if [[ ! -f "$ARCHIVE" ]]; then
-            [[ "$ISOLATE_MODEL_ARCHIVE_URL" == https://* ]] || { echo "Model URL must use HTTPS." >&2; exit 1; }
-            curl --proto '=https' --tlsv1.2 -fL --retry 3 "$ISOLATE_MODEL_ARCHIVE_URL" -o "$ARCHIVE"
-          fi
-          # Always verify the archive, including a cache hit. Never skip this check.
-          ACTUAL=$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')
-          [[ "$ACTUAL" == "$EXPECTED" ]] || { echo "Model archive checksum mismatch: expected ${EXPECTED}, got ${ACTUAL}." >&2; exit 1; }
-          WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/isolate-model.XXXXXX")
-          trap 'rm -rf "$WORK_DIR"' EXIT
-          ditto -x -k "$ARCHIVE" "$WORK_DIR/unpacked"
-          swift scripts/validate_model.swift "$WORK_DIR/unpacked/HTDemucs.mlmodelc"
-          MODEL_DESTINATION="${ISOLATE_MODEL_DESTINATION:-$HOME/Library/Application Support/Isolate/HTDemucs.mlmodelc}"
-          [[ ! -e "$MODEL_DESTINATION" ]] || { echo "Model already exists; refusing to overwrite it." >&2; exit 1; }
-          mkdir -p "$(dirname "$MODEL_DESTINATION")"
-          ditto "$WORK_DIR/unpacked/HTDemucs.mlmodelc" "$MODEL_DESTINATION"
-          echo "Installed the validated model at ${MODEL_DESTINATION}."
+          bash scripts/fetch_release_model.sh
           # Xcode forwards TEST_RUNNER_ variables to the tests, which then fail
           # instead of skipping when the model cannot run.
           echo "TEST_RUNNER_ISOLATE_REQUIRE_MODEL=1" >> "$GITHUB_ENV"
@@ -101,7 +76,6 @@ jobs:
         if: env.ISOLATE_MODEL_ARCHIVE_URL == '' || env.ISOLATE_MODEL_ARCHIVE_SHA256 == ''
         run: echo "::notice::The model variables are not available to this run, so Core ML inference tests will skip."
       - name: Run unit and audio regression tests
-        # xcodebuild test already builds the Release app and the test bundle.
         run: xcodebuild test -project Isolate.xcodeproj -scheme Isolate -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData -only-testing:IsolateTests CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES
       - name: Preserve test results
         if: always()
