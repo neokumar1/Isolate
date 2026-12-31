@@ -192,8 +192,9 @@ final class SeparationFixTests: XCTestCase {
             var expectedWeights = window, actualWeights = window
             Self.referenceAccumulate(output, into: &expected, weights: &expectedWeights, window: window,
                                      mean: 0.013, standardDeviation: 0.27)
+            var scaled: [Float] = [Float](repeating: 0, count: chunkSize)
             try DemucsEngine.accumulate(output, into: &actual, weights: &actualWeights, window: window,
-                                        mean: 0.013, standardDeviation: 0.27)
+                                        mean: 0.013, standardDeviation: 0.27, scaled: &scaled)
             for channel in 0..<8 {
                 XCTAssertTrue(expected[channel].map(\.bitPattern) == actual[channel].map(\.bitPattern),
                               "\(dataType == .float32 ? "Float32" : "Float16") channel \(channel) differs")
@@ -213,9 +214,10 @@ final class SeparationFixTests: XCTestCase {
                 var weights = [Float](repeating: 0, count: count)
                 let window = [Float](repeating: 0.5, count: count)
                 // Two overlapping predictions must still restore one source offset.
+                var scaled: [Float] = [Float](repeating: 0, count: count)
                 for _ in 0..<2 {
                     try DemucsEngine.accumulate(output, into: &values, weights: &weights,
-                                                window: window, mean: mean, standardDeviation: 0.25)
+                                                window: window, mean: mean, standardDeviation: 0.25, scaled: &scaled)
                 }
                 for channel in 0..<2 {
                     for frame in [0, count / 2, count - 1] {

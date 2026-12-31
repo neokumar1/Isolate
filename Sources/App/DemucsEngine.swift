@@ -35,7 +35,6 @@ public struct SplitProgressInfo: Sendable {
     public let fraction: Double
     public let currentChunk: Int
     public let totalChunks: Int
-    public let elapsedSeconds: Double
     public let estimatedRemainingSeconds: Double
     public let statusMessage: String
     public let secondsPerChunk: Double
@@ -45,7 +44,6 @@ public struct SplitProgressInfo: Sendable {
         fraction: Double,
         currentChunk: Int,
         totalChunks: Int,
-        elapsedSeconds: Double,
         estimatedRemainingSeconds: Double,
         statusMessage: String,
         secondsPerChunk: Double = 0,
@@ -54,7 +52,6 @@ public struct SplitProgressInfo: Sendable {
         self.fraction = fraction
         self.currentChunk = currentChunk
         self.totalChunks = totalChunks
-        self.elapsedSeconds = elapsedSeconds
         self.estimatedRemainingSeconds = estimatedRemainingSeconds
         self.statusMessage = statusMessage
         self.secondsPerChunk = secondsPerChunk
@@ -76,10 +73,7 @@ public actor DemucsEngine {
         var finalization: Double
     }
     private static let timingKey = "Isolate.SeparationTiming.v1"
-    private static var shouldPersistTiming: Bool {
-        !AppPreferences.isTesting &&
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-    }
+    private static var shouldPersistTiming: Bool { !AppPreferences.isTesting }
     /// Core ML holds a large working set while the model stays loaded. Reloading
     /// from its compiled cache is quick next to a separation, so an idle model is
     /// released; a batch keeps it because each file starts before this elapses.
@@ -172,29 +166,18 @@ public actor DemucsEngine {
         try fileManager.createDirectory(at: appSupport, withIntermediateDirectories: true)
         let appSupportCompiledURL = appSupport.appendingPathComponent("HTDemucs.mlmodelc")
         
-        // 1. Check in Bundle.main (Resources)
         var candidateModelURLs: [URL] = []
         if let bundleCompiledURL = Bundle.main.url(forResource: "HTDemucs", withExtension: "mlmodelc") {
             candidateModelURLs.append(bundleCompiledURL)
         }
-        if let resURL = Bundle.main.resourceURL?.appendingPathComponent("HTDemucs.mlmodelc"),
-           fileManager.fileExists(atPath: resURL.path) {
-            candidateModelURLs.append(resURL)
-        }
         
-        // 2. Check in Application Support
         if fileManager.fileExists(atPath: appSupportCompiledURL.path) {
             candidateModelURLs.append(appSupportCompiledURL)
         }
         
-        // 3. Check for .mlpackage in AppSupport or Bundle to compile on-the-fly
         var candidatePackages: [URL] = []
         if let bundlePkg = Bundle.main.url(forResource: "HTDemucs_CoreML_FP16", withExtension: "mlpackage") {
             candidatePackages.append(bundlePkg)
-        }
-        if let resPkg = Bundle.main.resourceURL?.appendingPathComponent("HTDemucs_CoreML_FP16.mlpackage"),
-           fileManager.fileExists(atPath: resPkg.path) {
-            candidatePackages.append(resPkg)
         }
         let appSupportPkg = appSupport.appendingPathComponent("HTDemucs_CoreML_FP16.mlpackage")
         if fileManager.fileExists(atPath: appSupportPkg.path) {
@@ -209,8 +192,7 @@ public actor DemucsEngine {
         // Only the first failure is reported: it belongs to the preferred location.
         var failure: String?
         
-        // Try loading candidate pre-compiled models
-        for url in unique(compiled) {
+        for url in compiled {
             do {
                 return try verifiedModel(at: url).model
             } catch let error as DemucsError {
@@ -221,7 +203,7 @@ public actor DemucsEngine {
             }
         }
         
-        for pkgURL in unique(packages) {
+        for pkgURL in packages {
             do {
                 // The shared load task prevents a second compile while this one awaits.
                 // Validate before replacing the cached compiled model.
@@ -252,12 +234,8 @@ public actor DemucsEngine {
 
     // MARK: - Model self-test
 
-    /// Core ML's CPU implementation of an operation in this network is wrong on macOS 14
-    /// and 15: measured on hosted Macs, the stems reconstruct a test signal at about 3 dB
-    /// instead of 42 dB, while the GPU path on macOS 14 and every path on macOS 26 are
-    /// correct. Which path runs on a real Mac depends on the OS and hardware, so every
-    /// loaded model separates a built-in signal first and each compute path is tried until
-    /// one reconstructs it. A model that fails everywhere is never used.
+    /// CPU Core ML on macOS 14/15 reconstructs this network incorrectly, so each loaded
+    /// model is tried on every compute path until one reconstructs a built-in signal.
     static let selfTestFloorDB = 20.0
 
     /// Last compute path that passed the reconstruction self-test. After an idle
@@ -362,12 +340,6 @@ public actor DemucsEngine {
         return 10 * log10(signal / max(error, 1e-12))
     }
 
-    /// Bundle lookups by name and by resource path can return the same model.
-    private static func unique(_ urls: [URL]) -> [URL] {
-        var seen = Set<String>()
-        return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
-    }
-
     private static func loadFailure(_ url: URL, _ error: Error) -> String {
         let reason = if case DemucsError.modelLoadFailed(let message) = error { message } else { error.localizedDescription }
         return "\((url.path as NSString).abbreviatingWithTildeInPath) could not be used. \(reason)"
@@ -401,12 +373,10 @@ public actor DemucsEngine {
         StemCache.removeAbandonedStaging()
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let startTime = CACurrentMediaTime()
         func report(_ fraction: Double, _ message: String, chunk: Int = 0, total: Int = 0,
                     secondsPerChunk: Double = 0, remaining: Double = 0) {
             progressCallback(SplitProgressInfo(
                 fraction: fraction, currentChunk: chunk, totalChunks: total,
-                elapsedSeconds: CACurrentMediaTime() - startTime,
                 estimatedRemainingSeconds: remaining,
                 statusMessage: message, secondsPerChunk: secondsPerChunk,
                 realtimeMultiplier: secondsPerChunk > 0 ? 5 / secondsPerChunk : 0
@@ -444,7 +414,6 @@ public actor DemucsEngine {
         let model = try await loadedModel()
         let modelLoadSeconds = CACurrentMediaTime() - modelStart
         try Task.checkCancellation()
-        try Self.validateModel(model)
         let staging = StemCache.root.appending(path: ".partial-\(UUID().uuidString)", directoryHint: .isDirectory)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
@@ -591,15 +560,7 @@ public actor DemucsEngine {
 
     static func accumulate(_ output: MLMultiArray, into accumulators: inout [[Float]],
                            weights: inout [Float], window: [Float], mean: Float,
-                           standardDeviation: Float) throws {
-        var scaled = [Float](repeating: 0, count: chunkSize)
-        try accumulate(output, into: &accumulators, weights: &weights, window: window,
-                       mean: mean, standardDeviation: standardDeviation, scaled: &scaled)
-    }
-
-    private static func accumulate(_ output: MLMultiArray, into accumulators: inout [[Float]],
-                                   weights: inout [Float], window: [Float], mean: Float,
-                                   standardDeviation: Float, scaled: inout [Float]) throws {
+                           standardDeviation: Float, scaled: inout [Float]) throws {
         guard output.shape.map(\.intValue) == [1, 4, 2, chunkSize],
               output.dataType == .float16 || output.dataType == .float32 else {
             throw DemucsError.conversionFailed("The model returned an unsupported audio tensor.")

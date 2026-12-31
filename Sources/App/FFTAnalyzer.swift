@@ -13,7 +13,6 @@ public final class FFTAnalyzer {
     private var windowedBuffer: [Float]
     private var realp: [Float]
     private var imagp: [Float]
-    private var cachedMagnitudes: [Float]
     private var scale: Float
 
     public init(fftSize: Int = 1024) {
@@ -29,7 +28,6 @@ public final class FFTAnalyzer {
         self.windowedBuffer = [Float](repeating: 0, count: fftSize)
         self.realp = [Float](repeating: 0, count: half)
         self.imagp = [Float](repeating: 0, count: half)
-        self.cachedMagnitudes = [Float](repeating: 0, count: half)
         self.scale = Float(1.0 / Float(fftSize))
 
         vDSP_hann_window(&window, windowSize, Int32(vDSP_HANN_NORM))
@@ -39,13 +37,11 @@ public final class FFTAnalyzer {
         vDSP_destroy_fftsetup(fftSetup)
     }
 
-    /// Transform at most frameCount samples, zero-padding short buffers.
     public func computeFFT(buffer: UnsafePointer<Float>, frameCount: Int, outMagnitudes: inout [Float]) {
         precondition(outMagnitudes.count >= halfSize)
         let count = max(0, min(frameCount, fftSize))
         windowedBuffer.withUnsafeMutableBufferPointer { target in
             let dest = target.baseAddress!
-            // A full hop overwrites every sample; shorter and empty buffers still need a zero tail.
             if count > 0 { vDSP_vmul(buffer, 1, window, 1, dest, 1, vDSP_Length(count)) }
             if count < fftSize { vDSP_vclr(dest + count, 1, vDSP_Length(fftSize - count)) }
         }
@@ -68,17 +64,6 @@ public final class FFTAnalyzer {
                     vDSP_vsmul(outPtr.baseAddress!, 1, &scale, outPtr.baseAddress!, 1, vDSP_Length(halfSize))
                 }
             }
-        }
-    }
-
-    public func computeFFT(buffer: inout [Float]) -> [Float] {
-        buffer.withUnsafeBufferPointer { p in
-            if let address = p.baseAddress {
-                computeFFT(buffer: address, frameCount: p.count, outMagnitudes: &cachedMagnitudes)
-            } else {
-                cachedMagnitudes = Array(repeating: 0, count: halfSize)
-            }
-            return cachedMagnitudes
         }
     }
 }

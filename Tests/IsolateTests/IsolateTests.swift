@@ -56,8 +56,9 @@ final class IsolateTests: XCTestCase {
                                               dataType: dataType, strides: strides.map { NSNumber(value: $0) }) { $0.deallocate() }
                 var accumulators = (0..<8).map { _ in [Float](repeating: 0, count: chunkSize) }
                 var chunkWeights = [Float](repeating: 0, count: chunkSize)
+                var scaled: [Float] = [Float](repeating: 0, count: chunkSize)
                 try DemucsEngine.accumulate(output, into: &accumulators, weights: &chunkWeights, window: window,
-                                            mean: mean, standardDeviation: deviation)
+                                            mean: mean, standardDeviation: deviation, scaled: &scaled)
                 accumulated.append(accumulators)
                 weights.append(chunkWeights)
             }
@@ -82,7 +83,10 @@ final class IsolateTests: XCTestCase {
             buffer[i] = sinf(Float(i) * 0.1)
         }
         
-        let magnitudes = analyzer.computeFFT(buffer: &buffer)
+        var magnitudes: [Float] = [Float](repeating: 0, count: analyzer.halfSize)
+        buffer.withUnsafeBufferPointer { samples in
+            analyzer.computeFFT(buffer: samples.baseAddress!, frameCount: samples.count, outMagnitudes: &magnitudes)
+        }
         XCTAssertEqual(magnitudes.count, 512, "1024 FFT should output 512 magnitude bins")
         
         let maxMagnitude = magnitudes.max() ?? 0
@@ -92,9 +96,13 @@ final class IsolateTests: XCTestCase {
     func testShortLivedFFTAnalyzersReleaseSetupOwnership() {
         autoreleasepool {
             let analyzers = (0..<5).map { _ in FFTAnalyzer(fftSize: 1024) }
-            var samples = [Float](repeating: 0.5, count: 1024)
+            let samples: [Float] = [Float](repeating: 0.5, count: 1024)
             for analyzer in analyzers {
-                XCTAssertEqual(analyzer.computeFFT(buffer: &samples).count, 512)
+                var magnitudes: [Float] = [Float](repeating: 0, count: analyzer.halfSize)
+                samples.withUnsafeBufferPointer { buffer in
+                    analyzer.computeFFT(buffer: buffer.baseAddress!, frameCount: buffer.count, outMagnitudes: &magnitudes)
+                }
+                XCTAssertEqual(magnitudes.count, 512)
             }
         }
     }
@@ -267,7 +275,9 @@ final class IsolateTests: XCTestCase {
             engine.setStemEQ(i, low: 2.0, mid: 2.0, high: 2.0)
             XCTAssertEqual(engine.getStemEQ(i).low, 2.0, accuracy: 1e-4)
         }
-        engine.resetAllEQ()
+        for i in 0...4 {
+            engine.resetStemEQ(i)
+        }
         for i in 0...4 {
             XCTAssertEqual(engine.getStemEQ(i).low, 0.0, accuracy: 1e-4)
             XCTAssertEqual(engine.getStemEQ(i).mid, 0.0, accuracy: 1e-4)
@@ -338,13 +348,9 @@ final class IsolateTests: XCTestCase {
             try writer.write(from: buffer)
         }
         
-        // Render offline through AVAudioUnitEQ
-        try AudioEngineManager.renderStemToFile(
-            sourceURL: sourceURL,
-            destURL: destURL,
-            low: 3.0,
-            mid: -6.0,
-            high: 4.5
+        try AudioExporter.render(
+            sources: [AudioExporter.Source(url: sourceURL, eq: AudioExporter.EQ(low: 3.0, mid: -6.0, high: 4.5))],
+            to: destURL
         )
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: destURL.path), "Rendered audio file must exist on disk")

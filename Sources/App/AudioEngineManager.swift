@@ -4,10 +4,10 @@ import SwiftData
 import AppKit
 import UniformTypeIdentifiers
 import Darwin
+import os
 
 public struct TrackData: Sendable {
     public let id: String
-    public let title: String
     public let originalURL: URL
     public let vocalStemURL: URL
     public let bassStemURL: URL
@@ -20,10 +20,6 @@ public enum ExportState: Equatable, Sendable {
     case exporting(stage: String, percent: Double)
     case completed
 }
-
-// MARK: - Live Meters
-// Each tap writes to its own observable meter, and only small leaf views read them, so a
-// reading re-renders the meter that shows it instead of the whole mixer.
 
 /// Latest reading from one stem's channel tap.
 @MainActor
@@ -93,83 +89,58 @@ public final class MasterMeter {
     }
 }
 
-/// Lock-free flag for the audio tap (reader) and the main actor (writer).
-private final class AtomicFlag: @unchecked Sendable {
-    private var bits: Int32
-
-    init(_ value: Bool) {
-        bits = value ? 1 : 0
-    }
-
-    func load() -> Bool {
-        OSAtomicAdd32Barrier(0, &bits) != 0
-    }
-
-    func store(_ value: Bool) {
-        let desired: Int32 = value ? 1 : 0
-        while true {
-            let current = bits
-            if current == desired { return }
-            if OSAtomicCompareAndSwap32Barrier(current, desired, &bits) { return }
-        }
-    }
-
-    /// Sets the flag and returns whether it was already set.
-    func exchangeTrue() -> Bool {
-        while true {
-            let current = bits
-            if current != 0 { return true }
-            if OSAtomicCompareAndSwap32Barrier(0, 1, &bits) { return false }
-        }
-    }
-}
-
 /// Single-producer snapshot from one tap to the main actor. A reading is dropped
 /// when the previous snapshot has not been drained yet.
 private final class MeterReadingHandoff: @unchecked Sendable {
     private var spectrum: [Float]
     private var waveform: [Float]
     private var peak: Float = 0
-    private let occupied = AtomicFlag(false)
-    private let drainQueued = AtomicFlag(false)
+    private let occupied = OSAllocatedUnfairLock(initialState: false)
+    private let drainQueued = OSAllocatedUnfairLock(initialState: false)
     var drain: (() -> Void)?
 
-    init(bandCount: Int) {
+    init(bandCount: Int, waveform: Bool) {
         spectrum = Array(repeating: 0, count: bandCount)
-        waveform = Array(repeating: MasterMeter.waveformFloor, count: 30)
+        self.waveform = waveform ? Array(repeating: MasterMeter.waveformFloor, count: 30) : []
     }
 
-    var isOccupied: Bool { occupied.load() }
+    var isOccupied: Bool { occupied.withLock { $0 } }
 
     func offer(_ reading: AudioMeterProcessor.Reading) -> Bool {
-        if occupied.load() { return false }
+        if occupied.withLock({ $0 }) { return false }
         copy(reading.spectrum, into: &spectrum)
-        copy(reading.waveform, into: &waveform)
+        if !waveform.isEmpty { copy(reading.waveform, into: &waveform) }
         peak = reading.peak
-        occupied.store(true)
+        occupied.withLock { $0 = true }
         return true
     }
 
     func scheduleDrain() {
-        guard let drain, !drainQueued.exchangeTrue() else { return }
+        guard let drain else { return }
+        let queued = drainQueued.withLock { queued -> Bool in
+            if queued { return true }
+            queued = true
+            return false
+        }
+        guard !queued else { return }
         DispatchQueue.main.async(execute: drain)
     }
 
     func take() -> AudioMeterProcessor.Reading? {
-        drainQueued.store(false)
-        guard occupied.load() else {
+        drainQueued.withLock { $0 = false }
+        guard occupied.withLock({ $0 }) else {
             rescheduleIfNeeded()
             return nil
         }
         // Copy before releasing the slot so the tap cannot overwrite a live snapshot.
         let reading = AudioMeterProcessor.Reading(spectrum: Array(spectrum), waveform: Array(waveform), peak: peak)
-        occupied.store(false)
+        occupied.withLock { $0 = false }
         rescheduleIfNeeded()
         return reading
     }
 
     private func rescheduleIfNeeded() {
-        if occupied.load() { scheduleDrain() }
+        if occupied.withLock({ $0 }) { scheduleDrain() }
     }
 
     private func copy(_ source: [Float], into destination: inout [Float]) {
@@ -252,7 +223,6 @@ public final class AudioEngineManager {
     public var trackAlbum: String = "4-Stem Neural Audio"
     public var trackSampleRate: String = "44.1 kHz"
     public var trackBitDepth: String = "24-BIT PCM"
-    public var trackAudioFormat: String = "WAV"
     public var trackBPM: String = "BPM UNKNOWN"
     public var trackMusicalKey: String = "KEY UNKNOWN"
     
@@ -565,13 +535,6 @@ public final class AudioEngineManager {
         setStemEQ(index, low: 0.0, mid: 0.0, high: 0.0)
     }
     
-    public func resetAllEQ() {
-        Haptics.playClick()
-        for i in 0...4 {
-            setStemEQ(i, low: 0.0, mid: 0.0, high: 0.0)
-        }
-    }
-    
     public func toggleStemEQBypass(_ index: Int) {
         Haptics.playClick()
         switch index {
@@ -610,24 +573,19 @@ public final class AudioEngineManager {
     public let masterMeter = MasterMeter()
 
     // MARK: - Player Visibility
-    /// False while the player window cannot be seen: the app is hidden, or the window is
-    /// minimized or fully covered. Meter readings and the 60 Hz position and timecode
-    /// updates then stay away from SwiftUI, which otherwise keeps re-rendering hidden
-    /// windows. Audio, loop wraps and Now Playing carry on, and `playbackProgress` stays current.
+    /// Hidden windows skip meter and 60 Hz UI updates; audio and `playbackProgress` continue.
     @ObservationIgnored public private(set) var isUIVisible = true
     /// Mirrors `isUIVisible` for the meter taps, which run off the main actor.
-    @ObservationIgnored private let meterTapsEnabled = AtomicFlag(true)
+    @ObservationIgnored private let meterTapsEnabled = OSAllocatedUnfairLock(initialState: true)
 
     public func setUIVisible(_ visible: Bool) {
         guard visible != isUIVisible else { return }
         isUIVisible = visible
-        meterTapsEnabled.store(visible)
+        meterTapsEnabled.withLock { $0 = visible }
         if visible {
-            // Show the current position now rather than on the next timer tick.
             withMutation(keyPath: \.playbackProgress) {}
             updateTimeString(for: storedPlaybackProgress)
         } else {
-            // Start from empty meters when shown again, not from a stale clip or peak.
             clearMeters()
         }
     }
@@ -637,8 +595,8 @@ public final class AudioEngineManager {
     public var splitProgress = 0.0
     public var currentChunkNumber = 0
     public var totalChunkCount = 0
-    public var etaRemainingString = "00:05"
-    public var splitStatusMessage: String = "ANALYZING STEMS..."
+    public var etaRemainingString = "CALIBRATING TIME..."
+    public var splitStatusMessage: String = "CHECKING AUDIO..."
     public static let systemChipName: String = {
         var size = 0
         sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
@@ -658,7 +616,6 @@ public final class AudioEngineManager {
     // MARK: - Export State
     public var exportState: ExportState = .idle
     public var isExporting: Bool { exportState != .idle }
-    public var exportProgress: Double = 0.0
     
     // MARK: - Audio File Handles
     private var audioFile: AVAudioFile?
@@ -749,16 +706,16 @@ public final class AudioEngineManager {
     }
 
     private func installMeter(on node: AVAudioNode, stem: Int?) {
-        let processor = AudioMeterProcessor(bandCount: stem == nil ? 32 : 7)
+        let isMaster = stem == nil
+        let processor = AudioMeterProcessor(bandCount: isMaster ? 32 : 7)
         let isEnabled = meterTapsEnabled
-        let handoff = MeterReadingHandoff(bandCount: stem == nil ? 32 : 7)
+        let handoff = MeterReadingHandoff(bandCount: isMaster ? 32 : 7, waveform: isMaster)
         handoff.drain = { [weak self, weak handoff] in
             guard let handoff, let reading = handoff.take() else { return }
             self?.deliverMeterReading(reading, stem: stem)
         }
         node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
-            // Skip the analysis while the player cannot be seen.
-            guard isEnabled.load(), !handoff.isOccupied, let reading = processor.process(buffer) else { return }
+            guard isEnabled.withLock({ $0 }), !handoff.isOccupied, let reading = processor.process(buffer) else { return }
             guard handoff.offer(reading) else { return }
             handoff.scheduleDrain()
         }
@@ -854,9 +811,7 @@ public final class AudioEngineManager {
         if otherVolume <= 0.001 || otherMuted || (anySolo && !otherSolo) { stemMeters[3].clearSpectrum() }
     }
     
-    // MARK: - Exclusive Radio-Style Stem Soloing & Muting
     public func soloStem(_ index: Int) {
-        // 0: Vocals, 1: Drums, 2: Bass, 3: Other
         let isCurrentlySoloed: Bool
         switch index {
         case 0: isCurrentlySoloed = vocalSolo
@@ -867,19 +822,16 @@ public final class AudioEngineManager {
         }
         
         if isCurrentlySoloed {
-            // Toggling off: Un-solo all stems, return to normal playback
             vocalSolo = false
             drumSolo = false
             bassSolo = false
             otherSolo = false
         } else {
-            // Exclusive Solo: Only solo the selected stem, clear all other 3 stems
             vocalSolo = (index == 0)
             drumSolo = (index == 1)
             bassSolo = (index == 2)
             otherSolo = (index == 3)
             
-            // Clear mute on the active soloed stem so audio is immediately heard
             if index == 0 { vocalMuted = false }
             if index == 1 { drumMuted = false }
             if index == 2 { bassMuted = false }
@@ -1008,6 +960,10 @@ public final class AudioEngineManager {
     
     public func applyResetMix() {
         Haptics.playClick()
+        resetMix()
+    }
+
+    private func resetMix() {
         vocalSolo = false
         drumSolo = false
         bassSolo = false
@@ -1024,10 +980,6 @@ public final class AudioEngineManager {
         drumPan = 0.0
         bassPan = 0.0
         otherPan = 0.0
-    }
-    
-    private func clearVisualizers() {
-        clearMeters()
     }
 
     private func clearMeters() {
@@ -1149,7 +1101,6 @@ public final class AudioEngineManager {
         trackMusicalKey = "KEY UNKNOWN"
         trackSampleRate = "44.1 kHz"
         trackBitDepth = "24-BIT PCM"
-        trackAudioFormat = "WAV"
         pitchShiftSemitones = 0.0
         playbackRate = 1.0
         playbackProgress = 0.0
@@ -1161,8 +1112,8 @@ public final class AudioEngineManager {
         loopEndProgress = 1.0
         isBypassed = false
 
-        applyResetMix()
-        clearVisualizers()
+        resetMix()
+        clearMeters()
         NowPlayingManager.shared.clear()
     }
     
@@ -1239,7 +1190,7 @@ public final class AudioEngineManager {
             extractMetadata(url: url)
             splitProgress = 1
             if !AppPreferences.defaults.bool(forKey: "isAutoPlayDisabled") { playSynced() }
-            return TrackData(id: url.path, title: title, originalURL: url,
+            return TrackData(id: url.path, originalURL: url,
                              vocalStemURL: stems[0], bassStemURL: stems[2],
                              drumStemURL: stems[1], otherStemURL: stems[3])
         } catch is CancellationError {
@@ -1381,9 +1332,6 @@ public final class AudioEngineManager {
             let finalTitle = foundTitle ?? Self.displayTitle(for: url)
             let finalArtist = foundArtist ?? "Isolate"
             let finalAlbum = foundAlbum ?? "4-Stem Neural Audio"
-            let ext = url.pathExtension.uppercased()
-            let finalFormat = ext.isEmpty ? "WAV" : ext
-            
             let finalBPM = foundBPM ?? "BPM UNKNOWN"
             let finalKey = foundKey ?? "KEY UNKNOWN"
 
@@ -1398,7 +1346,6 @@ public final class AudioEngineManager {
                 self.trackTitle = self.titleOverride ?? finalTitle
                 self.trackArtist = finalArtist
                 self.trackAlbum = finalAlbum
-                self.trackAudioFormat = finalFormat
                 self.trackBPM = finalBPM
                 self.trackMusicalKey = finalKey
                 self.trackSampleRate = finalSampleRate
@@ -1438,10 +1385,6 @@ public final class AudioEngineManager {
     }
     
     // MARK: - Export
-    public nonisolated static func renderStemToFile(sourceURL: URL, destURL: URL, low: Float, mid: Float, high: Float) throws {
-        try AudioExporter.render(sources: [.init(url: sourceURL, eq: .init(low: low, mid: mid, high: high))], to: destURL)
-    }
-
     private func exportSources(includeMix: Bool) -> [AudioExporter.Source] {
         let anySolo = vocalSolo || drumSolo || bassSolo || otherSolo
         let volumes = [vocalVolume, drumVolume, bassVolume, otherVolume]
@@ -1515,7 +1458,6 @@ public final class AudioEngineManager {
             try AudioExporter.archive(sources: sources, title: title, format: format, to: destination) { progress in
                 Task { @MainActor [self] in
                     guard case .exporting = self.exportState else { return }
-                    self.exportProgress = progress
                     self.exportState = .exporting(stage: progress < 0.8 ? "RENDERING" : "ARCHIVING", percent: progress)
                 }
             }
@@ -1546,7 +1488,6 @@ public final class AudioEngineManager {
                     guard case .exporting = self.exportState else { return }
                     // Rendering reports completion before the file is published.
                     let shown = min(progress, 0.99)
-                    self.exportProgress = shown
                     self.exportState = .exporting(stage: "RENDERING", percent: shown)
                 }
             }
@@ -1567,7 +1508,6 @@ public final class AudioEngineManager {
     /// Runs `operation` off the main actor. Internal for tests.
     func beginExport(_ operation: @escaping @Sendable () throws -> URL) {
         exportState = .exporting(stage: "RENDERING", percent: 0)
-        exportProgress = 0
         exportTask = Task {
             do {
                 let destination = try await whileKeepingAwake("Exporting audio") {
@@ -1581,7 +1521,6 @@ public final class AudioEngineManager {
                 // Exports check for cancellation up to the final swap, so returning means the
                 // destination was replaced, even if Cancel arrived during that swap.
                 exportState = .completed
-                exportProgress = 1
                 NSWorkspace.shared.activateFileViewerSelecting([destination])
                 try? await Task.sleep(for: .seconds(2))
             } catch is CancellationError {
@@ -1590,7 +1529,6 @@ public final class AudioEngineManager {
                 showError("Export failed: \(error.localizedDescription)")
             }
             exportState = .idle
-            exportProgress = 0
             exportTask = nil
         }
     }
@@ -1641,7 +1579,7 @@ public final class AudioEngineManager {
         isPlaying = false
         playbackClock.timer?.invalidate()
         playbackClock.timer = nil
-        clearVisualizers()
+        clearMeters()
     }
 
     @MainActor
@@ -1688,13 +1626,9 @@ public final class AudioEngineManager {
     @ObservationIgnored private var renderTimelineStartUnreliable = false
     @ObservationIgnored private var watchdogRestarts = 0
 
-    /// Starts all players on one frame of the engine's render timeline. A host-time start
-    /// makes each play(at:) wait about one IO cycle and, measured on a real Mac, still
-    /// misaligned about one seek in five; a sample-time start returns immediately and lands
-    /// every player on the same render frame, a few IO cycles ahead so seeks and loop wraps
-    /// stay short. Without a usable timeline, or when this output ignored one, the start
-    /// falls back to a host time with a lead that covers the blocking calls, rescheduling
-    /// and retrying with a measured lead if they overran it.
+    /// Sample-time starts land every player on one render frame; host-time starts wait
+    /// about one IO cycle per `play(at:)` and can still misalign. Fall back to host time
+    /// when the render timeline is missing or this output ignored it.
     private func startPlayersTogether(afterEngineStart: Bool = false) {
         var players = [vocalPlayer, drumPlayer, bassPlayer, otherPlayer]
         if audioFile != nil { players.append(originalPlayer) }
@@ -1706,8 +1640,6 @@ public final class AudioEngineManager {
                 let issued = mach_absolute_time()
                 for player in players { player.play(at: start.time) }
                 let took = AVAudioTime.seconds(forHostTime: mach_absolute_time() - issued)
-                // Every call must land before the render that reaches the start frame, so the
-                // newest render may have advanced by at most one cycle while they ran.
                 let newest = vocalPlayer.lastRenderTime.map { $0.isSampleTimeValid ? $0.sampleTime : start.anchor } ?? start.anchor
                 let startedTogether = newest + 2 * start.framesPerCycle <= start.time.sampleTime
                 lastStartReport = StartReport(attempts: attempt, lead: start.lead, callDuration: took, startedTogether: startedTogether,
@@ -1745,12 +1677,8 @@ public final class AudioEngineManager {
         }
     }
 
-    /// A start three output cycles past the newest render on the players' own timeline
-    /// (44.1 kHz). The output node runs at the device rate, so its timeline must never be
-    /// used for the players. The frame comes from sample time alone: sample time stands still
-    /// while the engine is paused, but the host time reported with it then trails real time
-    /// by the pause, so a start mapped through host time would come that much late. Right
-    /// after the engine starts, waits briefly for its first render so the anchor is current.
+    /// Sample time stands still while paused, but the host time reported with it then
+    /// trails real time by the pause, so the start frame is taken from sample time alone.
     private func renderTimelineStart(cycle: TimeInterval, afterEngineStart: Bool)
         -> (time: AVAudioTime, anchor: AVAudioFramePosition, framesPerCycle: AVAudioFramePosition, lead: TimeInterval)? {
         func usable(_ time: AVAudioTime?) -> Bool {
@@ -1766,7 +1694,6 @@ public final class AudioEngineManager {
             anchor = vocalPlayer.lastRenderTime
         }
         guard usable(anchor), let anchor, anchor.sampleTime != stale else { return nil }
-        // Time/pitch pulls the players `speed` times faster than the output plays them.
         let speed = timePitchNode.bypass ? 1 : Double(timePitchNode.rate)
         let perCycle: Double = cycle * anchor.sampleRate * max(1, speed)
         let framesPerCycle = AVAudioFramePosition(perCycle.rounded(.up))
@@ -1775,9 +1702,6 @@ public final class AudioEngineManager {
         return (AVAudioTime(sampleTime: frame, atRate: anchor.sampleRate), anchor.sampleTime, framesPerCycle, lead)
     }
 
-    /// A start that never takes effect leaves every player silent. Once the start time has
-    /// passed, confirm the players moved; if not, restart from the same frame through the
-    /// host-time path and keep using it on this output.
     private func verifyStartTookEffect(session: UUID, after lead: TimeInterval) {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(lead + 0.25))
@@ -1815,7 +1739,7 @@ public final class AudioEngineManager {
         engine.pause()
         playbackClock.timer?.invalidate()
         isPlaying = false
-        clearVisualizers()
+        clearMeters()
         NowPlayingManager.shared.updateNowPlayingPlaybackState()
     }
 
@@ -1882,9 +1806,6 @@ public final class AudioEngineManager {
         }
     }
     
-    /// The timer's position update. While the player cannot be seen only the stored position
-    /// advances, so code reading `playbackProgress` stays current without re-rendering
-    /// hidden views 60 times a second.
     func publishPlaybackPosition(progress: Double, elapsed: Double, duration: Double) {
         guard isUIVisible else {
             storedPlaybackProgress = progress
