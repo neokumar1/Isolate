@@ -410,8 +410,16 @@ public final class AudioEngineManager {
               let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime) else {
             return (playbackProgress > 0 && totalTrackDuration != nil) ? (playbackProgress * totalTrackDuration!) : 0.0
         }
-        let elapsedFrames = Double(playerTime.sampleTime) + Double(seekFrameOffset)
+        let elapsedFrames = Double(playedFrameCount(playerTime)) + Double(seekFrameOffset)
         return max(0, elapsedFrames / playerTime.sampleRate)
+    }
+
+    /// Frames the player has actually rendered. `play(at:)` schedules a future
+    /// start, and `sampleTime` stays negative until that frame; counting those
+    /// frames would rewind the published position, and a seek shorter than the
+    /// start lead would report 0:00.
+    private func playedFrameCount(_ playerTime: AVAudioTime) -> AVAudioFramePosition {
+        max(0, playerTime.sampleTime)
     }
     
     // MARK: - Toast Error State
@@ -1821,7 +1829,7 @@ public final class AudioEngineManager {
     private func currentPlaybackFrame() -> AVAudioFramePosition? {
         guard let vocals = fileVocals, let nodeTime = vocalPlayer.lastRenderTime,
               let playerTime = vocalPlayer.playerTime(forNodeTime: nodeTime) else { return nil }
-        let frame = seekFrameOffset + playerTime.sampleTime
+        let frame = seekFrameOffset + playedFrameCount(playerTime)
         return min(max(0, frame), vocals.length)
     }
     
@@ -1853,7 +1861,7 @@ public final class AudioEngineManager {
               let lastTime = vocalPlayer.lastRenderTime,
               let playerTime = vocalPlayer.playerTime(forNodeTime: lastTime) else { return }
 
-        let elapsedFrames = Double(playerTime.sampleTime) + Double(seekFrameOffset)
+        let elapsedFrames = Double(playedFrameCount(playerTime)) + Double(seekFrameOffset)
         let elapsed = max(0, elapsedFrames / playerTime.sampleRate)
         let duration = Double(fVocals.length) / fVocals.processingFormat.sampleRate
         guard duration > 0 else { return }
