@@ -1,8 +1,6 @@
 import Foundation
 
 enum FaderScale {
-    static let maximumGain = pow(10.0, 6.0 / 20.0)
-
     static func gain(at position: Double) -> Double {
         guard position.isFinite, position > 0 else { return 0 }
         return pow(10, (min(1, position) * 66 - 60) / 20)

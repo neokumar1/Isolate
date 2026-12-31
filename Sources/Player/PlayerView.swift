@@ -46,13 +46,13 @@ public struct PlayerView: View {
                 VStack(spacing: 0) {
                     VStack(spacing: isCompactHeight ? 4 : 8) {
                         headerView(isCompactHeight: isCompactHeight)
-                        stemMixerView(isCompactHeight: isCompactHeight)
+                        StemMixerView(isCompactHeight: isCompactHeight)
                     }
                     .frame(maxHeight: .infinity)
                     .background(GridBackground())
                     
                     // Fixed Bottom Transport & Mixer Controls (Never Pushed Off-Screen)
-                    TransportBar()
+                    TransportBar(shortcutsBlocked: isShowingShortcutCard)
                         .layoutPriority(10)
                 }
                 .frame(width: windowGeo.size.width, height: windowGeo.size.height)
@@ -204,140 +204,50 @@ public struct PlayerView: View {
         }
     }
     
-    private func stemMixerView(isCompactHeight: Bool) -> some View {
-        @Bindable var engine = engineManager
-        let anySolo = engine.vocalSolo || engine.drumSolo || engine.bassSolo || engine.otherSolo
-        let anyMuted = engine.vocalMuted || engine.drumMuted || engine.bassMuted || engine.otherMuted
-        
-        return HStack(spacing: isCompactHeight ? 10 : 16) {
-            StemChannelView(
-                channelIndex: 0,
-                title: "VOCALS",
-                volume: $engine.vocalVolume,
-                pan: $engine.vocalPan,
-                isMuted: $engine.vocalMuted,
-                isSoloed: $engine.vocalSolo,
-                lowGain: $engine.vocalEQLow,
-                midGain: $engine.vocalEQMid,
-                highGain: $engine.vocalEQHigh,
-                isEQBypassed: $engine.vocalEQBypassed,
-                isAnySoloed: anySolo,
-                isAnyMuted: anyMuted,
-                isPlaying: engine.isPlaying,
-                isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(0) },
-                onToggleSolo: { toggleSolo(0) },
-                onResetEQ: { engine.resetStemEQ(0) }
-            )
-            StemChannelView(
-                channelIndex: 1,
-                title: "DRUMS",
-                volume: $engine.drumVolume,
-                pan: $engine.drumPan,
-                isMuted: $engine.drumMuted,
-                isSoloed: $engine.drumSolo,
-                lowGain: $engine.drumEQLow,
-                midGain: $engine.drumEQMid,
-                highGain: $engine.drumEQHigh,
-                isEQBypassed: $engine.drumEQBypassed,
-                isAnySoloed: anySolo,
-                isAnyMuted: anyMuted,
-                isPlaying: engine.isPlaying,
-                isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(1) },
-                onToggleSolo: { toggleSolo(1) },
-                onResetEQ: { engine.resetStemEQ(1) }
-            )
-            StemChannelView(
-                channelIndex: 2,
-                title: "BASS",
-                volume: $engine.bassVolume,
-                pan: $engine.bassPan,
-                isMuted: $engine.bassMuted,
-                isSoloed: $engine.bassSolo,
-                lowGain: $engine.bassEQLow,
-                midGain: $engine.bassEQMid,
-                highGain: $engine.bassEQHigh,
-                isEQBypassed: $engine.bassEQBypassed,
-                isAnySoloed: anySolo,
-                isAnyMuted: anyMuted,
-                isPlaying: engine.isPlaying,
-                isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(2) },
-                onToggleSolo: { toggleSolo(2) },
-                onResetEQ: { engine.resetStemEQ(2) }
-            )
-            StemChannelView(
-                channelIndex: 3,
-                title: "OTHER",
-                volume: $engine.otherVolume,
-                pan: $engine.otherPan,
-                isMuted: $engine.otherMuted,
-                isSoloed: $engine.otherSolo,
-                lowGain: $engine.otherEQLow,
-                midGain: $engine.otherEQMid,
-                highGain: $engine.otherEQHigh,
-                isEQBypassed: $engine.otherEQBypassed,
-                isAnySoloed: anySolo,
-                isAnyMuted: anyMuted,
-                isPlaying: engine.isPlaying,
-                isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(3) },
-                onToggleSolo: { toggleSolo(3) },
-                onResetEQ: { engine.resetStemEQ(3) }
-            )
-        }
-        .padding(.horizontal, isCompactHeight ? 16 : 24)
-        .frame(maxHeight: .infinity)
-    }
-    
     private func shortcutsOverlay(showsHUD: Bool) -> some View {
         Group {
-            // Dedicated Numeric Solos (Keys 1 - 4)
-            Button("") { toggleSolo(0) }.keyboardShortcut("1", modifiers: []).hidden()
-            Button("") { toggleSolo(1) }.keyboardShortcut("2", modifiers: []).hidden()
-            Button("") { toggleSolo(2) }.keyboardShortcut("3", modifiers: []).hidden()
-            Button("") { toggleSolo(3) }.keyboardShortcut("4", modifiers: []).hidden()
-            
-            // Letter Mute Toggles (V, D, B, O)
-            Button("") { toggleMute(0) }.keyboardShortcut("v", modifiers: []).hidden()
-            Button("") { toggleMute(1) }.keyboardShortcut("d", modifiers: []).hidden()
-            Button("") { toggleMute(2) }.keyboardShortcut("b", modifiers: []).hidden()
-            Button("") { toggleMute(3) }.keyboardShortcut("o", modifiers: []).hidden()
-            
-            // Stem Macro & Loop Shortcuts
-            Button("") { engineManager.applyResetMix() }.keyboardShortcut("r", modifiers: []).hidden()
-            Button("") { engineManager.applyAcapella() }.keyboardShortcut("a", modifiers: []).hidden()
-            Button("") { engineManager.applyInstrumental() }.keyboardShortcut("i", modifiers: []).hidden()
-            Button("") { TransportActions.toggleLoop(engineManager) }.keyboardShortcut("l", modifiers: []).hidden()
-            Button("") { TransportActions.clearLoop(engineManager) }.keyboardShortcut("l", modifiers: [.option]).hidden()
-            Button("") { engineManager.toggleGlobalEQBypass() }.keyboardShortcut("e", modifiers: [.command]).hidden()
-            
-            // HUD Visualizer Mode Switching (⌘1 - ⌘5)
-            ForEach(0..<5, id: \.self) { mode in
-                Button("") {
-                    Haptics.playClick()
-                    engineManager.setHUDMode(mode)
-                    // The HUD only fits beside the library in wide windows; make the
-                    // requested mode visible instead of switching it off-screen.
-                    if !showsHUD, let isSidebarVisible, isSidebarVisible.wrappedValue {
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            isSidebarVisible.wrappedValue = false
+            Group {
+                Button("") { toggleSolo(0) }.keyboardShortcut("1", modifiers: []).hidden()
+                Button("") { toggleSolo(1) }.keyboardShortcut("2", modifiers: []).hidden()
+                Button("") { toggleSolo(2) }.keyboardShortcut("3", modifiers: []).hidden()
+                Button("") { toggleSolo(3) }.keyboardShortcut("4", modifiers: []).hidden()
+                
+                Button("") { toggleMute(0) }.keyboardShortcut("v", modifiers: []).hidden()
+                Button("") { toggleMute(1) }.keyboardShortcut("d", modifiers: []).hidden()
+                Button("") { toggleMute(2) }.keyboardShortcut("b", modifiers: []).hidden()
+                Button("") { toggleMute(3) }.keyboardShortcut("o", modifiers: []).hidden()
+                
+                Button("") { engineManager.applyResetMix() }.keyboardShortcut("r", modifiers: []).hidden()
+                Button("") { engineManager.applyAcapella() }.keyboardShortcut("a", modifiers: []).hidden()
+                Button("") { engineManager.applyInstrumental() }.keyboardShortcut("i", modifiers: []).hidden()
+                Button("") { TransportActions.toggleLoop(engineManager) }.keyboardShortcut("l", modifiers: []).hidden()
+                Button("") { TransportActions.clearLoop(engineManager) }.keyboardShortcut("l", modifiers: [.option]).hidden()
+                Button("") { engineManager.toggleGlobalEQBypass() }.keyboardShortcut("e", modifiers: [.command]).hidden()
+                
+                ForEach(0..<5, id: \.self) { mode in
+                    Button("") {
+                        Haptics.playClick()
+                        engineManager.setHUDMode(mode)
+                        // The HUD only fits beside the library in wide windows; make the
+                        // requested mode visible instead of switching it off-screen.
+                        if !showsHUD, let isSidebarVisible, isSidebarVisible.wrappedValue {
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                isSidebarVisible.wrappedValue = false
+                            }
                         }
-                    }
-                }.keyboardShortcut(KeyEquivalent(Character("\(mode + 1)")), modifiers: [.command]).hidden()
+                    }.keyboardShortcut(KeyEquivalent(Character("\(mode + 1)")), modifiers: [.command]).hidden()
+                }
+                
+                Button("") {
+                    TransportActions.setLoopStart(engineManager)
+                }.keyboardShortcut("[", modifiers: []).hidden()
+
+                Button("") {
+                    TransportActions.setLoopEnd(engineManager)
+                }.keyboardShortcut("]", modifiers: []).hidden()
             }
-            
-            // On-The-Fly Loop Setters ([ and ])
-            Button("") {
-                TransportActions.setLoopStart(engineManager)
-            }.keyboardShortcut("[", modifiers: []).hidden()
+            .disabled(isShowingShortcutCard)
 
-            Button("") {
-                TransportActions.setLoopEnd(engineManager)
-            }.keyboardShortcut("]", modifiers: []).hidden()
-
-            // HUD Cheat Sheet Toggle (? / /)
             Button("") {
                 Haptics.playClick()
                 withAnimation(.easeOut(duration: 0.15)) {
@@ -359,6 +269,105 @@ public struct PlayerView: View {
         engineManager.toggleMute(index)
     }
     
+    private func toggleSolo(_ index: Int) {
+        Haptics.playClick()
+        engineManager.soloStem(index)
+    }
+}
+
+/// Owns the four channel bindings so a fader, pan, or EQ drag invalidates this
+/// mixer instead of `PlayerView.body` and the grid behind it.
+struct StemMixerView: View {
+    @Environment(AudioEngineManager.self) private var engineManager
+    var isCompactHeight: Bool
+
+    var body: some View {
+        @Bindable var engine = engineManager
+        let anySolo = engine.vocalSolo || engine.drumSolo || engine.bassSolo || engine.otherSolo
+
+        HStack(spacing: isCompactHeight ? 10 : 16) {
+            StemChannelView(
+                channelIndex: 0,
+                title: "VOCALS",
+                volume: $engine.vocalVolume,
+                pan: $engine.vocalPan,
+                isMuted: $engine.vocalMuted,
+                isSoloed: $engine.vocalSolo,
+                lowGain: $engine.vocalEQLow,
+                midGain: $engine.vocalEQMid,
+                highGain: $engine.vocalEQHigh,
+                isEQBypassed: $engine.vocalEQBypassed,
+                isAnySoloed: anySolo,
+                isPlaying: engine.isPlaying,
+                isCompactHeight: isCompactHeight,
+                onToggleMute: { toggleMute(0) },
+                onToggleSolo: { toggleSolo(0) },
+                onResetEQ: { engine.resetStemEQ(0) }
+            )
+            StemChannelView(
+                channelIndex: 1,
+                title: "DRUMS",
+                volume: $engine.drumVolume,
+                pan: $engine.drumPan,
+                isMuted: $engine.drumMuted,
+                isSoloed: $engine.drumSolo,
+                lowGain: $engine.drumEQLow,
+                midGain: $engine.drumEQMid,
+                highGain: $engine.drumEQHigh,
+                isEQBypassed: $engine.drumEQBypassed,
+                isAnySoloed: anySolo,
+                isPlaying: engine.isPlaying,
+                isCompactHeight: isCompactHeight,
+                onToggleMute: { toggleMute(1) },
+                onToggleSolo: { toggleSolo(1) },
+                onResetEQ: { engine.resetStemEQ(1) }
+            )
+            StemChannelView(
+                channelIndex: 2,
+                title: "BASS",
+                volume: $engine.bassVolume,
+                pan: $engine.bassPan,
+                isMuted: $engine.bassMuted,
+                isSoloed: $engine.bassSolo,
+                lowGain: $engine.bassEQLow,
+                midGain: $engine.bassEQMid,
+                highGain: $engine.bassEQHigh,
+                isEQBypassed: $engine.bassEQBypassed,
+                isAnySoloed: anySolo,
+                isPlaying: engine.isPlaying,
+                isCompactHeight: isCompactHeight,
+                onToggleMute: { toggleMute(2) },
+                onToggleSolo: { toggleSolo(2) },
+                onResetEQ: { engine.resetStemEQ(2) }
+            )
+            StemChannelView(
+                channelIndex: 3,
+                title: "OTHER",
+                volume: $engine.otherVolume,
+                pan: $engine.otherPan,
+                isMuted: $engine.otherMuted,
+                isSoloed: $engine.otherSolo,
+                lowGain: $engine.otherEQLow,
+                midGain: $engine.otherEQMid,
+                highGain: $engine.otherEQHigh,
+                isEQBypassed: $engine.otherEQBypassed,
+                isAnySoloed: anySolo,
+                isPlaying: engine.isPlaying,
+                isCompactHeight: isCompactHeight,
+                onToggleMute: { toggleMute(3) },
+                onToggleSolo: { toggleSolo(3) },
+                onResetEQ: { engine.resetStemEQ(3) }
+            )
+        }
+        .padding(.horizontal, isCompactHeight ? 16 : 24)
+        .frame(maxHeight: .infinity)
+    }
+
+    private func toggleMute(_ index: Int) {
+        Haptics.playClick()
+        engineManager.toggleMute(index)
+    }
+
     private func toggleSolo(_ index: Int) {
         Haptics.playClick()
         engineManager.soloStem(index)
@@ -456,7 +465,6 @@ struct StemChannelView: View {
     @Binding var highGain: Float
     @Binding var isEQBypassed: Bool
     let isAnySoloed: Bool
-    let isAnyMuted: Bool
     let isPlaying: Bool
     var isCompactHeight: Bool = false
     var onToggleMute: (() -> Void)? = nil
@@ -547,7 +555,8 @@ struct StemChannelView: View {
                 meter: engineManager.stemMeters[channelIndex],
                 title: title,
                 effectiveVolume: effectiveVolume,
-                isPlaying: isPlaying
+                isPlaying: isPlaying,
+                height: isCompactHeight ? 22 : 30
             )
             .frame(height: isCompactHeight ? 22 : 30)
             
@@ -812,6 +821,7 @@ struct PanKnobView: View {
                 })
             }
             .frame(height: isCompactHeight ? 13 : 16)
+            .expandedHitArea(vertical: 3)
             .onHover { isHovered = $0 }
         }
         .padding(.horizontal, 4)
@@ -1080,12 +1090,15 @@ struct StemEQChannelStripView: View {
                 
                 if isModified {
                     Button(action: {
-                        Haptics.playAlignment()
-                        withAnimation(.easeOut(duration: 0.1)) {
-                            low = 0.0
-                            mid = 0.0
-                            high = 0.0
-                            onReset?()
+                        if let onReset {
+                            onReset()
+                        } else {
+                            Haptics.playAlignment()
+                            withAnimation(.easeOut(duration: 0.1)) {
+                                low = 0.0
+                                mid = 0.0
+                                high = 0.0
+                            }
                         }
                     }) {
                         Text("[RESET]")
@@ -1130,13 +1143,15 @@ struct StemMeterWaveformView: View {
     let title: String
     let effectiveVolume: Double
     let isPlaying: Bool
+    var height: CGFloat = 30
 
     var body: some View {
         StemDynamicWaveformView(
             title: title,
             magnitudes: meter.spectrum,
             effectiveVolume: effectiveVolume,
-            isPlaying: isPlaying
+            isPlaying: isPlaying,
+            height: height
         )
     }
 }
@@ -1158,9 +1173,10 @@ struct StemDynamicWaveformView: View {
     let magnitudes: [Float]
     let effectiveVolume: Double
     let isPlaying: Bool
+    var height: CGFloat = 30
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var theme = ThemeManager.shared
     
-    // Per-stem 7 calibrated acoustic frequency gains
     private var barAmplitudes: [CGFloat] {
         guard isPlaying, effectiveVolume > 0.001, !magnitudes.isEmpty else {
             return Array(repeating: 0.0, count: 7)
@@ -1186,41 +1202,54 @@ struct StemDynamicWaveformView: View {
     
     var body: some View {
         let bars = barAmplitudes
-        let blockCount = 7 // 7 vertical dots tall (center index 3, spread = 0 to 3)
-        let centerIndex = 3
         let isActive = isPlaying && effectiveVolume > 0.001
-        
-        HStack(spacing: 5.0) {
-            ForEach(0..<7, id: \.self) { barIndex in
+        let litColor = theme.textPrimary
+        let peakColor = theme.accentRed
+        let unlitColor = theme.knobArcTrack
+        let restingColor = Self.restingCenterColor(theme: theme, effectiveVolume: effectiveVolume)
+        let meterHeight = height
+
+        Canvas { context, size in
+            let scale = size.height / 30
+            let dotW: CGFloat = 5.0 * scale
+            let dotH: CGFloat = 2.5 * scale
+            let hSpacing: CGFloat = 5.0 * scale
+            let vSpacing: CGFloat = 2.0 * scale
+            let blockCount = 7
+            let centerIndex = 3
+            let rowWidth = CGFloat(blockCount) * dotW + CGFloat(blockCount - 1) * hSpacing
+            let columnHeight = CGFloat(blockCount) * dotH + CGFloat(blockCount - 1) * vSpacing
+            let originX = (size.width - rowWidth) / 2
+            let originY = (size.height - columnHeight) / 2
+            let corner = 0.6 * scale
+
+            for barIndex in 0..<blockCount {
                 let amp = bars[barIndex]
                 let hasSignal = isActive && amp > 0.012
                 let spread = hasSignal ? min(3, Int(ceil(amp * 3.0))) : 0
-                
-                VStack(spacing: 2.0) {
-                    ForEach(0..<blockCount, id: \.self) { blockIndex in
-                        let distance = abs(centerIndex - blockIndex)
-                        let isLit = hasSignal && (distance <= spread)
-                        let isRestingCenter = !hasSignal && (blockIndex == centerIndex)
-                        
-                        let dotColor: Color = {
-                            if isLit {
-                                return distance == spread && distance > 1 ? theme.accentRed : theme.textPrimary
-                            } else if isRestingCenter {
-                                return Self.restingCenterColor(theme: theme, effectiveVolume: effectiveVolume)
-                            } else {
-                                return theme.knobArcTrack // Faint unlit physical LED dot
-                            }
-                        }()
-                        
-                        RoundedRectangle(cornerRadius: 0.6)
-                            .fill(dotColor)
-                            .frame(width: 5.0, height: 2.5)
+                let x = originX + CGFloat(barIndex) * (dotW + hSpacing)
+
+                for blockIndex in 0..<blockCount {
+                    let distance = abs(centerIndex - blockIndex)
+                    let isLit = hasSignal && (distance <= spread)
+                    let isRestingCenter = !hasSignal && (blockIndex == centerIndex)
+                    let color: Color
+                    if isLit {
+                        color = distance == spread && distance > 1 ? peakColor : litColor
+                    } else if isRestingCenter {
+                        color = restingColor
+                    } else {
+                        color = unlitColor
                     }
+                    let y = originY + CGFloat(blockIndex) * (dotH + vSpacing)
+                    let rect = CGRect(x: x, y: y, width: dotW, height: dotH)
+                    context.fill(RoundedRectangle(cornerRadius: corner).path(in: rect), with: .color(color))
                 }
-                .animation(.easeOut(duration: 0.08), value: amp)
             }
         }
-        .frame(height: 30)
+        .frame(height: meterHeight)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: bars)
+        .accessibilityHidden(true)
     }
 
     /// The idle center row of an audible channel. It must stay brighter than the unlit
@@ -1236,7 +1265,6 @@ public struct DotMatrixCell: Sendable {
     public let r: Float
     public let g: Float
     public let b: Float
-    public let luminance: Float
 }
 
 public final class DotMatrixImageProcessor {
@@ -1272,7 +1300,7 @@ public final class DotMatrixImageProcessor {
         context.draw(cgImage, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
         
         var matrix = [[DotMatrixCell]](
-            repeating: [DotMatrixCell](repeating: DotMatrixCell(r: 0, g: 0, b: 0, luminance: 0), count: width),
+            repeating: [DotMatrixCell](repeating: DotMatrixCell(r: 0, g: 0, b: 0), count: width),
             count: height
         )
         for y in 0..<height {
@@ -1287,9 +1315,8 @@ public final class DotMatrixImageProcessor {
                 let rComp = min(1.0, powf(rRaw, 0.94) * gain)
                 let gComp = min(1.0, powf(gRaw, 0.94) * gain)
                 let bComp = min(1.0, powf(bRaw, 0.94) * gain)
-                let lum = 0.2126 * rComp + 0.7152 * gComp + 0.0722 * bComp
                 
-                matrix[y][x] = DotMatrixCell(r: rComp, g: gComp, b: bComp, luminance: lum)
+                matrix[y][x] = DotMatrixCell(r: rComp, g: gComp, b: bComp)
             }
         }
         return matrix
@@ -1304,6 +1331,7 @@ struct AlbumArtView: View {
     @State private var theme = ThemeManager.shared
     /// Dot colours, built once per artwork rather than on every redraw.
     @State private var dotColors: [[Color]]? = nil
+    @State private var matrixTask: Task<Void, Never>? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showHighRes = false
     
@@ -1409,10 +1437,15 @@ struct AlbumArtView: View {
             return .handled
         }
         .onChange(of: image) { _, newImage in
+            showHighRes = false
             updateMatrix(for: newImage)
         }
         .onAppear {
             updateMatrix(for: image)
+        }
+        .onDisappear {
+            matrixTask?.cancel()
+            matrixTask = nil
         }
     }
     
@@ -1425,13 +1458,22 @@ struct AlbumArtView: View {
     }
     
     private func updateMatrix(for img: NSImage?) {
-        guard let img = img,
-              let matrix = DotMatrixImageProcessor.generateColorDotMatrix(from: img, gridSize: 50) else {
+        matrixTask?.cancel()
+        matrixTask = nil
+        guard let img else {
             dotColors = nil
             return
         }
-        dotColors = matrix.map { row in
-            row.map { cell in Color(red: Double(cell.r), green: Double(cell.g), blue: Double(cell.b)) }
+        // Sampling `tiffRepresentation` on the main actor hitchs track changes.
+        dotColors = nil
+        matrixTask = Task {
+            let colors = await Task.detached(priority: .userInitiated) {
+                DotMatrixImageProcessor.generateColorDotMatrix(from: img, gridSize: 50)?.map { row in
+                    row.map { cell in Color(red: Double(cell.r), green: Double(cell.g), blue: Double(cell.b)) }
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            dotColors = colors
         }
     }
 }
@@ -1474,87 +1516,6 @@ struct CornerBrackets: View {
     }
 }
 
-// MARK: - Dynamic Island Dot-Matrix Waveform View (Apple Symmetric Midline Waveform in Nothing Red)
-struct DynamicIslandDotWaveformView: View {
-    let magnitudes: [Float]
-    let amplitudes: [Float]
-    let isPlaying: Bool
-    @State private var theme = ThemeManager.shared
-    
-    // 7 Pure Isolated Perceptual Frequency Bands (Sub-Bass -> Bass -> Low-Mid -> Vocals -> High-Mid -> Treble -> Air)
-    private var barAmplitudes: [CGFloat] {
-        guard isPlaying else { return Array(repeating: 0.0, count: 7) }
-        
-        let magCount = magnitudes.count
-        
-        // Define isolated frequency bin ranges across the 32 FFT bins with tuned gain multipliers
-        let bandConfigs: [(bins: [Int], gain: Float)] = [
-            ([0, 1], 8.5),             // Left Bar 0: Sub-Bass & Heavy Kick (20 - 120 Hz)
-            ([2, 3], 12.5),            // Left Bar 1: Basslines & 808s (120 - 300 Hz)
-            ([4, 5, 6], 17.0),         // Mid-Left Bar 2: Low-Mid / Snare / Guitar Body (300 - 700 Hz)
-            ([7, 8, 9, 10, 11], 24.0), // Center Bar 3: Lead Vocals & Main Melodies (700 - 1.8 kHz)
-            ([12, 13, 14, 15, 16, 17], 32.0), // Mid-Right Bar 4: High-Mid / Vocal Articulation (1.8 - 4.5 kHz)
-            ([18, 19, 20, 21, 22, 23, 24], 48.0), // Right Bar 5: Treble & Hi-Hats / Shakers (4.5 - 9.5 kHz)
-            ([25, 26, 27, 28, 29, 30, 31], 70.0)  // Far-Right Bar 6: Air & Cymbals Sparkle (9.5 - 20 kHz)
-        ]
-        
-        var bars: [CGFloat] = []
-        
-        for config in bandConfigs {
-            var sum: Float = 0.0
-            var validBins = 0
-            for bin in config.bins {
-                if bin < magCount {
-                    sum += magnitudes[bin]
-                    validBins += 1
-                }
-            }
-            let avgMag = validBins > 0 ? (sum / Float(validBins)) : 0.0
-            let sensitivity = Float(AppSettings.shared.waveformSensitivity)
-            let rawEnergy = avgMag * config.gain * sensitivity
-            
-            // If quiet/empty or stem is lowered/muted, drop strictly to 0.0
-            if rawEnergy < 0.025 {
-                bars.append(0.0)
-            } else {
-                // Logarithmic power curve for high contrast
-                let power = pow(Double(min(1.0, rawEnergy)), 0.82)
-                bars.append(CGFloat(min(1.0, max(0.0, power))))
-            }
-        }
-        
-        return bars
-    }
-    
-    var body: some View {
-        let bars = barAmplitudes
-        let blockCount = 9 // 9 vertical pixel blocks: center is index 4 (d = 0 to 4)
-        let centerIndex = 4
-        
-        HStack(spacing: 4.5) {
-            ForEach(0..<7, id: \.self) { barIndex in
-                let amp = bars[barIndex]
-                let hasSignal = isPlaying && amp > 0.02
-                let spread = hasSignal ? min(4, Int(ceil(amp * 4.0))) : 0
-                
-                VStack(spacing: 1.5) {
-                    ForEach(0..<blockCount, id: \.self) { blockIndex in
-                        let distance = abs(centerIndex - blockIndex)
-                        let isLit = hasSignal && (distance <= spread)
-                        
-                        RoundedRectangle(cornerRadius: 0.6)
-                            .fill(isLit ? theme.accentRed : theme.knobArcTrack)
-                            .frame(width: 4.5, height: 2.5)
-                    }
-                }
-                .animation(.easeOut(duration: 0.08), value: amp)
-            }
-        }
-        .frame(height: 36)
-    }
-}
-
-
 // MARK: - Discrete LED Dot-Matrix Progress Bar with A-B Looping
 struct DotMatrixProgressBar: View {
     @Environment(\.isEnabled) private var isEnabled
@@ -1564,6 +1525,8 @@ struct DotMatrixProgressBar: View {
     let loopEnd: Double
     let onSeek: (Double) -> Void
     let onSeekingChanged: (Bool) -> Void
+    var onKeyboardSeek: ((Double) -> Void)? = nil
+    var keyboardSeekEnabled = true
     @State private var theme = ThemeManager.shared
     
     var body: some View {
@@ -1576,25 +1539,31 @@ struct DotMatrixProgressBar: View {
             
             let loopStartIndex = isLooping ? Int(round(Double(blockCount) * loopStart)) : 0
             let loopEndIndex = isLooping ? Int(round(Double(blockCount) * loopEnd)) : blockCount
+            let passedLoop = theme.accentRed
+            let passed = theme.textPrimary
+            let loopTrack = theme.accentRed.opacity(0.35)
+            let idle = theme.knobArcTrack
             
             ZStack(alignment: .leading) {
-                HStack(spacing: blockSpacing) {
-                    ForEach(0..<blockCount, id: \.self) { i in
+                Canvas { context, size in
+                    for i in 0..<blockCount {
                         let inLoop = isLooping && i >= loopStartIndex && i <= loopEndIndex
                         let isPassed = i < activeCount
-                        
                         let fill: Color = isPassed
-                            ? (inLoop ? theme.accentRed : theme.textPrimary)
-                            : (inLoop ? theme.accentRed.opacity(0.35) : theme.knobArcTrack)
-                        
-                        Rectangle()
-                            .fill(fill)
-                            .frame(width: blockWidth, height: inLoop ? 8 : 6)
+                            ? (inLoop ? passedLoop : passed)
+                            : (inLoop ? loopTrack : idle)
+                        let height: CGFloat = inLoop ? 8 : 6
+                        let rect = CGRect(
+                            x: CGFloat(i) * totalUnitWidth,
+                            y: (size.height - height) / 2,
+                            width: blockWidth,
+                            height: height
+                        )
+                        context.fill(Path(rect), with: .color(fill))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 
-                // Visual A-B Loop Indicator Badges
                 if isLooping {
                     HStack {
                         Text("[A]")
@@ -1633,13 +1602,24 @@ struct DotMatrixProgressBar: View {
         .accessibilityValue("\(Int(progress * 100)) percent")
         .accessibilityAdjustableAction { seekBy($0 == .increment ? 0.01 : -0.01) }
         .focusable(isEnabled)
-        .onKeyPress(.leftArrow) { seekBy(-0.01); return .handled }
-        .onKeyPress(.rightArrow) { seekBy(0.01); return .handled }
+        .onKeyPress(.leftArrow) {
+            guard keyboardSeekEnabled else { return .ignored }
+            seekBy(-0.01)
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            guard keyboardSeekEnabled else { return .ignored }
+            seekBy(0.01)
+            return .handled
+        }
     }
     private func seekBy(_ amount: Double) {
-        onSeekingChanged(true)
-        onSeek(max(0, min(1, progress + amount)))
-        onSeekingChanged(false)
+        let next = max(0, min(1, progress + amount))
+        if let onKeyboardSeek {
+            onKeyboardSeek(next)
+        } else {
+            onSeek(next)
+        }
     }
 }
 
@@ -1682,6 +1662,7 @@ enum TransportActions {
 struct TransportBar: View {
     @Environment(AudioEngineManager.self) private var engineManager
     @State private var theme = ThemeManager.shared
+    var shortcutsBlocked = false
     @State private var wasPlayingBeforeDrag = false
     @State private var isBypassHovered = false
     @State private var isExportHovered = false
@@ -1798,7 +1779,12 @@ struct TransportBar: View {
                     }
                     wasPlayingBeforeDrag = false
                 }
-            }
+            },
+            onKeyboardSeek: { percent in
+                TransportActions.scrub(engineManager, to: percent)
+                engineManager.seek(toPercentage: percent)
+            },
+            keyboardSeekEnabled: !shortcutsBlocked
         )
         .disabled(!engineManager.hasLoadedTrack)
     }
@@ -1848,7 +1834,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Decrease pitch")
-            .disabled(engineManager.pitchShiftSemitones <= -12)
+            .disabled(!engineManager.hasLoadedTrack || engineManager.pitchShiftSemitones <= -12)
             
             let st = Int(engineManager.pitchShiftSemitones)
             let absSt = abs(st)
@@ -1868,6 +1854,7 @@ struct TransportBar: View {
                 .frame(width: metrics.pitchReadoutWidth)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
+                    guard engineManager.hasLoadedTrack else { return }
                     Haptics.playClick()
                     engineManager.pitchShiftSemitones = 0.0
                 }
@@ -1884,7 +1871,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Increase pitch")
-            .disabled(engineManager.pitchShiftSemitones >= 12)
+            .disabled(!engineManager.hasLoadedTrack || engineManager.pitchShiftSemitones >= 12)
         }
         .padding(.horizontal, 3)
         .frame(height: 32)
@@ -1897,6 +1884,7 @@ struct TransportBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Pitch")
         .accessibilityValue("\(Int(engineManager.pitchShiftSemitones)) semitones")
+        .disabled(!engineManager.hasLoadedTrack)
     }
     
     private func speedControl(_ metrics: Metrics) -> some View {
@@ -1918,7 +1906,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Decrease playback speed")
-            .disabled(engineManager.playbackRate <= 0.5)
+            .disabled(!engineManager.hasLoadedTrack || engineManager.playbackRate <= 0.5)
             
             Text(String(format: "%.2fx", engineManager.playbackRate))
                 .font(.custom("DotGothic16-Regular", size: metrics.isCompact ? 10 : 11))
@@ -1928,6 +1916,7 @@ struct TransportBar: View {
                 .frame(width: metrics.speedReadoutWidth)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
+                    guard engineManager.hasLoadedTrack else { return }
                     Haptics.playClick()
                     engineManager.playbackRate = 1.0
                 }
@@ -1949,7 +1938,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Increase playback speed")
-            .disabled(engineManager.playbackRate >= 1.5)
+            .disabled(!engineManager.hasLoadedTrack || engineManager.playbackRate >= 1.5)
         }
         .padding(.horizontal, 3)
         .frame(height: 32)
@@ -1962,6 +1951,7 @@ struct TransportBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Playback speed")
         .accessibilityValue(String(format: "%.2f times", engineManager.playbackRate))
+        .disabled(!engineManager.hasLoadedTrack)
     }
     
     private var playButton: some View {
@@ -1978,7 +1968,7 @@ struct TransportBar: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PlainButtonStyle())
-        .keyboardShortcut(.space, modifiers: [])
+        .modifier(PlayPauseShortcut(enabled: !shortcutsBlocked))
         .accessibilityLabel(engineManager.isPlaying ? "Pause" : "Play")
         .disabled(!engineManager.hasLoadedTrack || engineManager.isSplitting)
     }
@@ -2101,6 +2091,18 @@ struct TransportBar: View {
     }
 }
 
+private struct PlayPauseShortcut: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.keyboardShortcut(.space, modifiers: [])
+        } else {
+            content
+        }
+    }
+}
+
 struct MarqueeText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let text: String
@@ -2110,6 +2112,9 @@ struct MarqueeText: View {
     
     @State private var offset: CGFloat = 0
     @State private var animationTask: Task<Void, Never>? = nil
+    @State private var isVisible = true
+    @State private var lastContainerWidth: CGFloat = 0
+    @State private var lastTextWidth: CGFloat = 0
     
     var body: some View {
         GeometryReader { geo in
@@ -2175,9 +2180,20 @@ struct MarqueeText: View {
             .onChange(of: containerWidth) { _, newWidth in
                 startAnimation(containerWidth: newWidth, textWidth: textWidth)
             }
+            .onChange(of: isVisible) { _, visible in
+                if visible {
+                    startAnimation(containerWidth: lastContainerWidth, textWidth: lastTextWidth)
+                } else {
+                    pauseAnimation()
+                }
+            }
             .onDisappear {
-                animationTask?.cancel()
-                animationTask = nil
+                pauseAnimation()
+            }
+            .background {
+                MarqueeVisibilityProbe { visible in
+                    if visible != isVisible { isVisible = visible }
+                }
             }
         }
         .frame(height: height)
@@ -2199,9 +2215,15 @@ struct MarqueeText: View {
         return ceil((string as NSString).size(withAttributes: attr).width)
     }
     
-    private func startAnimation(containerWidth: CGFloat, textWidth: CGFloat) {
+    private func pauseAnimation() {
         animationTask?.cancel()
         animationTask = nil
+    }
+
+    private func startAnimation(containerWidth: CGFloat, textWidth: CGFloat) {
+        lastContainerWidth = containerWidth
+        lastTextWidth = textWidth
+        pauseAnimation()
         
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -2210,7 +2232,7 @@ struct MarqueeText: View {
         }
         
         let overflow = textWidth - containerWidth
-        guard Self.scrolls(overflow: overflow, containerWidth: containerWidth, reduceMotion: reduceMotion) else {
+        guard isVisible, Self.scrolls(overflow: overflow, containerWidth: containerWidth, reduceMotion: reduceMotion) else {
             return
         }
         
@@ -2241,6 +2263,76 @@ struct MarqueeText: View {
                 try? await Task.sleep(nanoseconds: UInt64((duration + 0.1) * 1_000_000_000))
                 guard !Task.isCancelled else { break }
             }
+        }
+    }
+}
+
+/// Pauses marquee scrolling while the window is hidden, minimized, or covered.
+private struct MarqueeVisibilityProbe: NSViewRepresentable {
+    var onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> ProbeView {
+        ProbeView(onChange: onChange)
+    }
+
+    func updateNSView(_ view: ProbeView, context: Context) {
+        view.onChange = onChange
+    }
+
+    static func dismantleNSView(_ view: ProbeView, coordinator: ()) {
+        view.observe(nil)
+    }
+
+    final class ProbeView: NSView {
+        var onChange: (Bool) -> Void
+        private weak var observedWindow: NSWindow?
+
+        init(onChange: @escaping (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observe(window)
+        }
+
+        func observe(_ window: NSWindow?) {
+            if window != nil && window === observedWindow { return }
+            NotificationCenter.default.removeObserver(self)
+            observedWindow = window
+            guard window != nil else {
+                onChange(false)
+                return
+            }
+            let names: [Notification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification
+            ]
+            for name in names {
+                NotificationCenter.default.addObserver(self, selector: #selector(visibilityMayHaveChanged), name: name, object: window)
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(visibilityMayHaveChanged), name: NSApplication.didHideNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(visibilityMayHaveChanged), name: NSApplication.didUnhideNotification, object: nil)
+            DispatchQueue.main.async { [weak self] in
+                self?.reportVisibility()
+            }
+        }
+
+        @objc private func visibilityMayHaveChanged(_ notification: Notification) {
+            reportVisibility()
+        }
+
+        private func reportVisibility() {
+            guard let window = observedWindow else {
+                onChange(false)
+                return
+            }
+            let visible = NSApp?.isHidden != true && !window.isMiniaturized && window.occlusionState.contains(.visible)
+            onChange(visible)
         }
     }
 }
@@ -2879,18 +2971,23 @@ struct StemVUMeterRow: View {
     }
     
     var body: some View {
-        HStack(spacing: 1.5) {
-            ForEach(0..<10, id: \.self) { seg in
-                let segThreshold = CGFloat(seg + 1) / 10.0
-                let isLit = clampedEnergy >= segThreshold
-                let isPeak = seg >= 8
-                let segColor: Color = isPeak ? theme.accentRed : theme.spectrumBarDefault
-                
-                Rectangle()
-                    .fill(isLit ? segColor : theme.knobArcTrack)
-                    .frame(height: 5)
+        let energy = clampedEnergy
+        let peakColor = theme.accentRed
+        let litColor = theme.spectrumBarDefault
+        let unlitColor = theme.knobArcTrack
+
+        Canvas { context, size in
+            let spacing: CGFloat = 1.5
+            let count = 10
+            let width = max(0, (size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            for seg in 0..<count {
+                let isLit = energy >= CGFloat(seg + 1) / 10.0
+                let color = isLit ? (seg >= 8 ? peakColor : litColor) : unlitColor
+                let rect = CGRect(x: CGFloat(seg) * (width + spacing), y: 0, width: width, height: size.height)
+                context.fill(Path(rect), with: .color(color))
             }
         }
+        .frame(height: 5)
         .clipShape(RoundedRectangle(cornerRadius: 1))
     }
 }
@@ -2898,7 +2995,6 @@ struct StemVUMeterRow: View {
 // MARK: - Studio Telemetry HUD Diagnostics View
 struct StudioTelemetryHUDView: View {
     @Environment(AudioEngineManager.self) private var engineManager
-    @State private var theme = ThemeManager.shared
     
     var body: some View {
         // Narrow HUDs split each reading over two short lines instead of truncating.
@@ -2910,48 +3006,69 @@ struct StudioTelemetryHUDView: View {
     }
     
     private var compactCards: some View {
-        let timecode = engineManager.detailedTimecode.components(separatedBy: " / ")
-        return EqualWidthHStack(spacing: 6) {
-            telemetryCard(title: "TEMPO / KEY", line1: engineManager.effectiveBPM, line2: engineManager.effectiveMusicalKey)
-            telemetryCard(title: "FORMAT", line1: engineManager.trackBitDepth, line2: engineManager.trackSampleRate)
-            telemetryCard(
+        EqualWidthHStack(spacing: 6) {
+            TelemetryCard(title: "TEMPO / KEY", line1: engineManager.effectiveBPM, line2: engineManager.effectiveMusicalKey)
+            TelemetryCard(title: "FORMAT", line1: engineManager.trackBitDepth, line2: engineManager.trackSampleRate)
+            TelemetryCard(
                 title: "PROCESSING",
                 line1: AudioEngineManager.systemChipName,
                 line2: engineManager.isSplitting ? "SEPARATING" : "MODEL IDLE"
             )
-            telemetryCard(title: "TIMECODE", line1: timecode.first ?? "", line2: timecode.dropFirst().first ?? "")
+            TelemetryTimecodeCard(compact: true)
         }
     }
     
     private var fullCards: some View {
         EqualWidthHStack(spacing: 6) {
-            telemetryCard(
+            TelemetryCard(
                 title: "HARMONICS / TEMPO",
                 line1: "\(engineManager.effectiveBPM) • \(engineManager.effectiveMusicalKey)",
                 line2: "PITCH: \(Int(engineManager.pitchShiftSemitones.rounded())) ST [\(engineManager.pitchShiftSemitones == 0 ? "ROOT" : (engineManager.pitchShiftSemitones > 0 ? "+\(Int(engineManager.pitchShiftSemitones))" : "\(Int(engineManager.pitchShiftSemitones))"))]"
             )
             
-            telemetryCard(
+            TelemetryCard(
                 title: "AUDIO DSP PIPELINE",
                 line1: "\(engineManager.trackBitDepth) • \(engineManager.trackSampleRate)",
                 line2: "AVAudioEngine 32-BIT FLOAT"
             )
             
-            telemetryCard(
+            TelemetryCard(
                 title: "ON-DEVICE PROCESSING",
                 line1: "\(AudioEngineManager.systemChipName)",
                 line2: engineManager.isSplitting ? "SEPARATING AUDIO" : "MODEL IDLE"
             )
             
-            telemetryCard(
+            TelemetryTimecodeCard(compact: false)
+        }
+    }
+}
+
+/// Reads `detailedTimecode` here so the 60 Hz clock does not redraw the other HUD cards.
+private struct TelemetryTimecodeCard: View {
+    @Environment(AudioEngineManager.self) private var engineManager
+    var compact: Bool
+
+    var body: some View {
+        if compact {
+            let parts = engineManager.detailedTimecode.components(separatedBy: " / ")
+            TelemetryCard(title: "TIMECODE", line1: parts.first ?? "", line2: parts.dropFirst().first ?? "")
+        } else {
+            TelemetryCard(
                 title: "TIMECODE & BYPASS",
                 line1: engineManager.detailedTimecode,
                 line2: engineManager.isBypassed ? "BYPASS: ON (ORIGINAL)" : "BYPASS: OFF (4-STEMS)"
             )
         }
     }
-    
-    private func telemetryCard(title: String, line1: String, line2: String) -> some View {
+}
+
+private struct TelemetryCard: View {
+    let title: String
+    let line1: String
+    let line2: String
+    @State private var theme = ThemeManager.shared
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 3) {
                 Circle()
@@ -3444,13 +3561,23 @@ struct HUDSpectrumBackdrop: View {
             ? engineManager.stemMeters[stemIndex].spectrum
             : engineManager.masterMeter.spectrum
         
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(0..<min(24, mags.count), id: \.self) { i in
+        let barColor = theme.spectrumBarDefault.opacity(0.10)
+        let count = min(24, mags.count)
+
+        Canvas { context, size in
+            guard count > 0 else { return }
+            let spacing: CGFloat = 2
+            let width = max(0, (size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            for i in 0..<count {
                 let mag = CGFloat(mags[i])
                 let barH = max(2.0, min(h, mag * h * 1.5))
-                Rectangle()
-                    .fill(theme.spectrumBarDefault.opacity(0.10))
-                    .frame(height: barH)
+                let rect = CGRect(
+                    x: CGFloat(i) * (width + spacing),
+                    y: size.height - barH,
+                    width: width,
+                    height: barH
+                )
+                context.fill(Path(rect), with: .color(barColor))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

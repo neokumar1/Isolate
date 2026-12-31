@@ -17,20 +17,18 @@ struct CustomFader: View {
     @State private var isClippingHeld = false
     @State private var clipHoldTask: Task<Void, Never>? = nil
     
-    // Calibrated dB scale marks for hardware console layout
     private struct FaderTick {
         let normVal: Double
-        let label: String?
-        let isMajor: Bool
+        let label: String
     }
     
     private let ticks: [FaderTick] = [
-        FaderTick(normVal: 1, label: "+6", isMajor: true),
-        FaderTick(normVal: 60.0 / 66, label: "0", isMajor: true),
-        FaderTick(normVal: 54.0 / 66, label: "-6", isMajor: true),
-        FaderTick(normVal: 48.0 / 66, label: "-12", isMajor: true),
-        FaderTick(normVal: 36.0 / 66, label: "-24", isMajor: true),
-        FaderTick(normVal: 0, label: "-∞", isMajor: true)
+        FaderTick(normVal: 1, label: "+6"),
+        FaderTick(normVal: 60.0 / 66, label: "0"),
+        FaderTick(normVal: 54.0 / 66, label: "-6"),
+        FaderTick(normVal: 48.0 / 66, label: "-12"),
+        FaderTick(normVal: 36.0 / 66, label: "-24"),
+        FaderTick(normVal: 0, label: "-∞")
     ]
 
     var body: some View {
@@ -108,38 +106,28 @@ struct CustomFader: View {
                             }
                     )
                 
-                // 2. Calibrated Decibel Scale Graduation Marks (Left & Right Flanks)
                 ForEach(0..<ticks.count, id: \.self) { idx in
                     let tick = ticks[idx]
-                    if tick.isMajor || trackHeight >= 140 {
-                        let yPos = trackHeight * (1.0 - CGFloat(tick.normVal))
+                    let yPos = trackHeight * (1.0 - CGFloat(tick.normVal))
+                    
+                    HStack(spacing: 3) {
+                        Text(tick.label)
+                            .font(.custom("DotGothic16-Regular", size: 7.5))
+                            .foregroundColor(theme.textMuted)
+                            .frame(width: 18, alignment: .trailing)
                         
-                        // Left Ticks + Labels
-                        HStack(spacing: 3) {
-                            if let lbl = tick.label {
-                                Text(lbl)
-                                    .font(.custom("DotGothic16-Regular", size: 7.5))
-                                    .foregroundColor(theme.textMuted)
-                                    .frame(width: 18, alignment: .trailing)
-                            } else {
-                                Spacer()
-                                    .frame(width: 18)
-                            }
-                            
-                            Rectangle()
-                                .fill(tickColor(tick))
-                                .frame(width: tick.isMajor ? 6 : 3, height: 1)
-                        }
-                        .position(x: centerX - 18, y: yPos)
-                        .allowsHitTesting(false)
-                        
-                        // Right Symmetrical Ticks
                         Rectangle()
-                            .fill(tickColor(tick))
-                            .frame(width: tick.isMajor ? 6 : 3, height: 1)
-                            .position(x: centerX + (tick.isMajor ? 11 : 9.5), y: yPos)
-                            .allowsHitTesting(false)
+                            .fill(tickColor)
+                            .frame(width: 6, height: 1)
                     }
+                    .position(x: centerX - 18, y: yPos)
+                    .allowsHitTesting(false)
+                    
+                    Rectangle()
+                        .fill(tickColor)
+                        .frame(width: 6, height: 1)
+                        .position(x: centerX + 11, y: yPos)
+                        .allowsHitTesting(false)
                 }
                 
                 // 3. Vertical Track Slot & Active Level Meter with Peak-Hold Clip LED
@@ -253,9 +241,8 @@ struct CustomFader: View {
 
     }
     
-    private func tickColor(_ tick: FaderTick) -> Color {
-        guard tick.isMajor else { return theme.hairline }
-        return theme.increaseContrast ? theme.border : theme.textDisabled
+    private var tickColor: Color {
+        theme.increaseContrast ? theme.border : theme.textDisabled
     }
     
     private func adjust(_ delta: Double) {
