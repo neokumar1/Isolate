@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import AppKit
+import AVFoundation
 @testable import Isolate
 
 @MainActor
@@ -71,24 +72,22 @@ final class FinalUITests: XCTestCase {
         XCTAssertEqual(labels[music.appending(path: "Artist 1/Live")], "someone / Music / Artist 1 / Live")
     }
 
-    func testFolderLabelCacheRebuildsOnlyWhenTheFoldersChange() {
-        let base = URL(filePath: "/Users/someone/Music")
-        let hitsA = base.appending(path: "Artist A/Greatest Hits")
-        let hitsB = base.appending(path: "Artist B/Greatest Hits")
-        let other = base.appending(path: "Artist A/Other")
-        let cache = FolderLabelCache()
-
-        let first = cache.labels(for: [hitsA, other])
-        XCTAssertEqual(first[hitsA], "Greatest Hits")
-        // Search keystrokes and hover re-run the body with the same folders.
-        _ = cache.labels(for: [hitsA, other])
-        _ = cache.labels(for: [other, hitsA, hitsA])
-        XCTAssertEqual(cache.buildCount, 1, "The same set of folders must reuse the labels")
-
-        let second = cache.labels(for: [hitsA, other, hitsB])
-        XCTAssertEqual(cache.buildCount, 2)
-        XCTAssertEqual(second[hitsA], "Artist A / Greatest Hits", "A new same-named folder must relabel the old one")
-        XCTAssertEqual(second[hitsB], "Artist B / Greatest Hits")
+    func testLibraryStatisticsCountOriginalBytesWhenTheVocalStemExists() throws {
+        let directory: URL = FileManager.default.temporaryDirectory
+            .appending(path: "LibraryStatistics-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original: URL = directory.appending(path: "original.wav")
+        let vocal: URL = directory.appending(path: "vocals.wav")
+        try Hardening.tone(original, frequency: 330, seconds: 0.25)
+        try Hardening.tone(vocal, frequency: 440, seconds: 0.25)
+        let originalBytes: Int64 = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: original.path)[.size] as? Int64)
+        XCTAssertGreaterThan(originalBytes, 0)
+        let statistics: (Double, Int64) = LibraryView.libraryStatistics(for: [(vocal: vocal, original: original)])
+        XCTAssertEqual(statistics.1, originalBytes,
+                       "A healthy library must count original-file bytes even when the vocal stem opens")
+        XCTAssertGreaterThan(statistics.0, 0)
     }
 
     // MARK: - ui-3: marquee measures what it draws

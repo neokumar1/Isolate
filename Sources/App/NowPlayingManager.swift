@@ -163,7 +163,6 @@ public final class NowPlayingManager: NSObject {
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? (engineManager?.playbackRate ?? 1) : 0.0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         
-        // High-Res Artwork with Nothing OS Application Icon Fallback
         if let image = artwork ?? NSApp?.applicationIconImage {
             info[MPMediaItemPropertyArtwork] = mediaArtwork(for: image)
         }
@@ -234,10 +233,12 @@ public final class NowPlayingManager: NSObject {
     
     public func cleanTrackTitle(_ raw: String) -> String {
         var clean = raw
-        // Strip common audio extensions
-        for ext in [".mp3", ".m4a", ".wav", ".flac", ".aac", ".aiff", ".MP3", ".M4A", ".WAV", ".FLAC", ".AAC"] {
-            if clean.hasSuffix(ext) {
-                clean = String(clean.dropLast(ext.count))
+        let lowered = clean.lowercased()
+        for ext in ImportCoordinator.extensions {
+            let suffix = "." + ext
+            if lowered.hasSuffix(suffix) {
+                clean = String(clean.dropLast(suffix.count))
+                break
             }
         }
         // Strip only an unmistakable track-number prefix ("01 - ", "01. ",

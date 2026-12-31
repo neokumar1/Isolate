@@ -258,6 +258,9 @@ final class ShellFixTests: XCTestCase {
         XCTAssertEqual(manager.cleanTrackTitle("01 - Intro"), "Intro")
         XCTAssertEqual(manager.cleanTrackTitle("03. Hey Jude.mp3"), "Hey Jude")
         XCTAssertEqual(manager.cleanTrackTitle("12_Outro"), "Outro")
+        XCTAssertEqual(manager.cleanTrackTitle("Take.AIF"), "Take")
+        XCTAssertEqual(manager.cleanTrackTitle("Take.aifc"), "Take")
+        XCTAssertEqual(manager.cleanTrackTitle("Take.CAF"), "Take")
     }
 
     func testNowPlayingProgressIsRepublishedOnlyWhenPlaybackDeparts() {

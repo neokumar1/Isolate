@@ -70,7 +70,7 @@ struct IsolateApp: App {
                     .disabled(!engineManager.hasLoadedTrack || engineManager.isSplitting || engineManager.isExporting)
                 // Reachable even while an overlay covers the EXPORT control.
                 Button("Cancel Export") { engineManager.cancelExport() }
-                    .disabled({ if case .exporting = engineManager.exportState { return false }; return true }())
+                    .disabled(!engineManager.isExporting)
             }
             CommandGroup(after: .windowArrangement) {
                 Button("Show Isolate") { openWindow(id: "main", value: "main") }
@@ -274,7 +274,7 @@ struct ContentView: View {
     @Binding var isShowingSettingsModal: Bool
     @State private var theme = ThemeManager.shared
     @State private var importer = ImportCoordinator()
-    @ObservedObject private var appMoveHelper = AppMoveHelper.shared
+    @State private var appMoveHelper = AppMoveHelper.shared
     @State private var isTargeted = false
     @State private var isSidebarVisible = true
     @State private var trackToRename: TrackModel? = nil
@@ -433,7 +433,6 @@ struct ContentView: View {
         }
         .overlay {
             if isShowingDeleteModal, let track = trackToDelete {
-                // MARK: - Window-Centered Nothing-Style Delete Confirmation Modal
                 ZStack {
                     theme.modalBackdrop
                         .ignoresSafeArea()
@@ -487,7 +486,6 @@ struct ContentView: View {
                     )
                 }
             } else if isShowingSettingsModal {
-                // MARK: - Window-Centered Nothing Hardware Settings & Shortcuts Modal
                 ZStack {
                     theme.modalBackdrop
                         .ignoresSafeArea()
@@ -502,7 +500,6 @@ struct ContentView: View {
                     )
                 }
             } else if appMoveHelper.shouldShowMoveModal && !engineManager.isSplitting {
-                // MARK: - Window-Centered Move to Applications Prompt
                 // Dismissing only lasts for this launch; the prompt appears only
                 // while running from a disk image, where asking again is correct.
                 ZStack {
@@ -521,7 +518,6 @@ struct ContentView: View {
                 }
             }
             
-            // MARK: - Floating Nothing Hardware Error Toast
             if let errorMsg = engineManager.errorMessage {
                 VStack {
                     ErrorToastCard(
@@ -583,9 +579,8 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Move to Applications Modal Card
 struct MoveToApplicationsModalCard: View {
-    @ObservedObject var appMoveHelper: AppMoveHelper
+    @Bindable var appMoveHelper: AppMoveHelper
     let onDismiss: () -> Void
     @State private var theme = ThemeManager.shared
     
@@ -626,7 +621,6 @@ struct MoveToApplicationsModalCard: View {
             }
             
             HStack(spacing: 16) {
-                // Skip Button
                 Button(action: {
                     Haptics.playClick()
                     onDismiss()
@@ -652,7 +646,6 @@ struct MoveToApplicationsModalCard: View {
                     isSkipHovered = hovering
                 }
                 
-                // Move Button
                 Button(action: {
                     Haptics.playClick()
                     // A second click after the prompt confirms replacing the installed copy.
@@ -691,7 +684,6 @@ struct MoveToApplicationsModalCard: View {
     }
 }
 
-// MARK: - Window-Centered Rename Modal Card
 struct RenameModalCard: View {
     let trackTitle: String
     @Binding var renameText: String
@@ -733,7 +725,6 @@ struct RenameModalCard: View {
                 }
             
             HStack(spacing: 16) {
-                // Cancel Button
                 Button(action: {
                     Haptics.playClick()
                     onCancel()
@@ -745,7 +736,7 @@ struct RenameModalCard: View {
                         .frame(width: 110, height: 34)
                         .background(isCancelHovered ? theme.surfaceHover : Color.clear)
                         .overlay(RoundedRectangle(cornerRadius: 3).stroke(isCancelHovered ? theme.textPrimary : theme.border, lineWidth: 1))
-                        .contentShape(Rectangle()) // Entire 110x34 area clickable!
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.escape, modifiers: [])
@@ -754,7 +745,6 @@ struct RenameModalCard: View {
                     isCancelHovered = hovering
                 }
                 
-                // Save Button
                 Button(action: {
                     Haptics.playClick()
                     if let title = Self.sanitizedTitle(renameText) {
@@ -770,7 +760,7 @@ struct RenameModalCard: View {
                         .frame(width: 110, height: 34)
                         .background(isSaveHovered ? theme.textSecondary : theme.textPrimary)
                         .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .contentShape(Rectangle()) // Entire 110x34 area clickable!
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.defaultAction)
@@ -790,7 +780,6 @@ struct RenameModalCard: View {
     }
 }
 
-// MARK: - Window-Centered Delete Modal Card
 struct DeleteModalCard: View {
     let trackTitle: String
     let onCancel: () -> Void
@@ -822,7 +811,6 @@ struct DeleteModalCard: View {
             .accessibilityElement(children: .combine)
             
             HStack(spacing: 16) {
-                // Cancel Button
                 Button(action: {
                     Haptics.playClick()
                     onCancel()
@@ -834,7 +822,7 @@ struct DeleteModalCard: View {
                         .frame(width: 110, height: 34)
                         .background(isCancelHovered ? theme.surfaceHover : Color.clear)
                         .overlay(RoundedRectangle(cornerRadius: 3).stroke(isCancelHovered ? theme.textPrimary : theme.border, lineWidth: 1))
-                        .contentShape(Rectangle()) // Entire 110x34 area clickable!
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.escape, modifiers: [])
@@ -843,7 +831,6 @@ struct DeleteModalCard: View {
                     isCancelHovered = hovering
                 }
                 
-                // Delete Button
                 Button(action: {
                     Haptics.playClick()
                     onDelete()
@@ -855,7 +842,7 @@ struct DeleteModalCard: View {
                         .frame(width: 110, height: 34)
                         .background(isDeleteHovered ? theme.accentRed.opacity(0.85) : theme.accentRed)
                         .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .contentShape(Rectangle()) // Entire 110x34 area clickable!
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
@@ -873,7 +860,6 @@ struct DeleteModalCard: View {
     }
 }
 
-// MARK: - Window Accessor
 struct WindowAccessor: NSViewRepresentable {
     final class Coordinator: NSObject {
         weak var window: NSWindow?
@@ -999,7 +985,6 @@ struct WindowAccessor: NSViewRepresentable {
     }
 }
 
-// MARK: - Floating Nothing Hardware Error Toast Card
 struct ErrorToastCard: View {
     let message: String
     let onDismiss: () -> Void

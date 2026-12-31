@@ -637,11 +637,11 @@ final class SeparationFixTests: XCTestCase {
     }
 
     func testTitlesUseFinderDisplayNames() async throws {
-        XCTAssertEqual(ImportCoordinator.title(for: directory.appending(path: "Song v1.2.mp3")), "Song v1.2")
+        XCTAssertEqual(AudioEngineManager.displayTitle(for: directory.appending(path: "Song v1.2.mp3")), "Song v1.2")
         let container = try ModelContainer(for: TrackModel.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         // Finder shows a POSIX ":" as "/".
         let source = try stereo("AC:DC - Back.wav", amplitude: 0.24)
-        XCTAssertEqual(ImportCoordinator.title(for: source), "AC/DC - Back")
+        XCTAssertEqual(AudioEngineManager.displayTitle(for: source), "AC/DC - Back")
         let cached = try cache(for: source)
         defer { try? FileManager.default.removeItem(at: cached) }
         let importer = ImportCoordinator()

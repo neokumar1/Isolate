@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 
-// MARK: - Persistent App Settings Model
 @MainActor
 @Observable
 public final class AppSettings {
@@ -10,12 +9,6 @@ public final class AppSettings {
     public var defaultExportFormat: String {
         didSet {
             AppPreferences.defaults.set(defaultExportFormat, forKey: "defaultExportFormat")
-        }
-    }
-    
-    public var hardwareTheme: String {
-        didSet {
-            ThemeManager.shared.applyTheme(HardwareTheme(rawValue: hardwareTheme) ?? .system)
         }
     }
     
@@ -52,7 +45,6 @@ public final class AppSettings {
     
     private init() {
         self.defaultExportFormat = AudioExporter.Format(rawValue: AppPreferences.defaults.string(forKey: "defaultExportFormat") ?? "WAV")?.rawValue ?? "WAV"
-        self.hardwareTheme = AppPreferences.defaults.string(forKey: "hardwareTheme") ?? "system"
         self.isMenuBarMiniPlayerEnabled = !AppPreferences.defaults.bool(forKey: "isMenuBarDisabled")
         self.isHapticsEnabled = !AppPreferences.defaults.bool(forKey: "isHapticsDisabled")
         self.isAutoPlayOnSelect = !AppPreferences.defaults.bool(forKey: "isAutoPlayDisabled")
@@ -62,7 +54,6 @@ public final class AppSettings {
     
     public func resetToDefaults() {
         defaultExportFormat = "WAV"
-        hardwareTheme = "system"
         isMenuBarMiniPlayerEnabled = true
         isHapticsEnabled = true
         isAutoPlayOnSelect = true
@@ -73,7 +64,6 @@ public final class AppSettings {
     }
 }
 
-// MARK: - Settings & Shortcuts Modal Card
 struct SettingsModalCard: View {
     let onDismiss: () -> Void
     
@@ -234,24 +224,21 @@ struct SettingsModalCard: View {
         .shadow(color: theme.isDark ? Color.black : Color.black.opacity(0.25), radius: 24, x: 0, y: 8)
     }
     
-    // MARK: - Settings Tab Content
     private var settingsTabContent: some View {
         VStack(spacing: 14) {
-            // Setting 1: Hardware Finish (Match System, Nothing Dark, Nothing Light)
             settingRow(
                 title: "HARDWARE FINISH",
                 subtitle: "Industrial design theme aesthetic"
             ) {
                 HStack(spacing: 5) {
-                    themeButton("system", label: "MATCH SYSTEM")
-                    themeButton("dark", label: "NOTHING DARK")
-                    themeButton("light", label: "NOTHING LIGHT")
+                    ForEach(HardwareTheme.allCases) { hardwareTheme in
+                        themeButton(hardwareTheme)
+                    }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Theme")
             }
             
-            // Setting 2: Default Export Format
             settingRow(
                 title: "EXPORT BUNDLE FORMAT",
                 subtitle: "Preferred audio container for isolated stem archives"
@@ -264,7 +251,6 @@ struct SettingsModalCard: View {
                 .accessibilityLabel("Export format")
             }
             
-            // Setting 3: Menu Bar Mini Player
             settingRow(
                 title: "MENU BAR MINI CONTROLLER",
                 subtitle: "Discreet macOS status bar item with quick stem controls"
@@ -272,7 +258,6 @@ struct SettingsModalCard: View {
                 toggleSwitch("Menu bar controller", isOn: $settings.isMenuBarMiniPlayerEnabled)
             }
             
-            // Setting 4: Haptic Feedback
             settingRow(
                 title: "TACTILE HAPTICS",
                 subtitle: "Physical haptic feedback on clicks, faders, and buttons"
@@ -280,7 +265,6 @@ struct SettingsModalCard: View {
                 toggleSwitch("Haptic feedback", isOn: $settings.isHapticsEnabled)
             }
             
-            // Setting 5: Auto-Play on Select
             settingRow(
                 title: "AUTO-PLAY ON SELECT",
                 subtitle: "Automatically start playback when clicking a track in Library"
@@ -288,7 +272,6 @@ struct SettingsModalCard: View {
                 toggleSwitch("Auto-play on select", isOn: $settings.isAutoPlayOnSelect)
             }
             
-            // Setting 6: Waveform Sensitivity
             settingRow(
                 title: "WAVEFORM SENSITIVITY",
                 subtitle: "Dynamic height multiplier for master & stem waveforms"
@@ -305,7 +288,6 @@ struct SettingsModalCard: View {
         .padding(.vertical, 4)
     }
     
-    // MARK: - Shortcuts Tab Content
     private var shortcutsTabContent: some View {
         VStack(alignment: .leading, spacing: 7) {
             shortcutRow(keys: ["Space"], description: "Play / Pause playback")
@@ -334,7 +316,6 @@ struct SettingsModalCard: View {
         .padding(.vertical, 4)
     }
     
-    // MARK: - UI Helpers
     private func settingRow<Content: View>(title: String, subtitle: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
@@ -375,13 +356,13 @@ struct SettingsModalCard: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
     
-    private func themeButton(_ themeName: String, label: String) -> some View {
-        let isSelected = settings.hardwareTheme == themeName
+    private func themeButton(_ hardwareTheme: HardwareTheme) -> some View {
+        let isSelected = theme.currentTheme == hardwareTheme
         return Button(action: {
             Haptics.playClick()
-            settings.hardwareTheme = themeName
+            theme.currentTheme = hardwareTheme
         }) {
-            Text(label)
+            Text(hardwareTheme.displayName)
                 .font(.custom("DotGothic16-Regular", size: 10))
                 .fontWeight(.bold)
                 .foregroundColor(isSelected ? theme.background : theme.textSecondary)
@@ -460,24 +441,18 @@ struct SettingsModalCard: View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 ForEach(keys, id: \.self) { key in
-                    if key == "+" {
-                        Text("+")
-                            .font(.custom("DotGothic16-Regular", size: 11))
-                            .foregroundColor(theme.textSecondary)
-                    } else {
-                        Text(key)
-                            .font(.custom("DotGothic16-Regular", size: 11))
-                            .fontWeight(.bold)
-                            .foregroundColor(theme.textPrimary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(theme.surfaceSecondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .stroke(theme.border, lineWidth: 1)
-                            )
-                    }
+                    Text(key)
+                        .font(.custom("DotGothic16-Regular", size: 11))
+                        .fontWeight(.bold)
+                        .foregroundColor(theme.textPrimary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(theme.surfaceSecondary)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3)
+                                .stroke(theme.border, lineWidth: 1)
+                        )
                 }
             }
             .frame(width: 140, alignment: .leading)
