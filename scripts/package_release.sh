@@ -52,9 +52,18 @@ fi
 ditto "$MODEL_SOURCE" "$APP_BUNDLE/Contents/Resources/HTDemucs.mlmodelc"
 
 # Ad-hoc builds also get the hardened runtime, so injected libraries are refused.
+# codesign --deep is deprecated for signing; verification may still use --deep.
 SIGNING_IDENTITY="${ISOLATE_SIGNING_IDENTITY:--}"
-SIGN_ARGS=(--force --deep --options runtime --sign "$SIGNING_IDENTITY")
+SIGN_ARGS=(--force --options runtime --sign "$SIGNING_IDENTITY")
 if [[ "$SIGNING_IDENTITY" != "-" ]]; then SIGN_ARGS+=(--timestamp); fi
+# Sign nested Mach-O files and bundles inside-out when the app contains any,
+# then sign the outer bundle. A plain Swift app with no nested code is signed directly.
+while IFS= read -r -d '' nested; do
+    codesign "${SIGN_ARGS[@]}" "$nested"
+done < <(find "$APP_BUNDLE/Contents" -depth \( \
+    \( -type f \( -name '*.dylib' -o -perm -111 \) \) -o \
+    \( -type d \( -name '*.framework' -o -name '*.bundle' -o -name '*.xpc' -o -name '*.appex' -o -name '*.plugin' \) \) \
+    \) ! -path "$APP_BUNDLE/Contents/MacOS/$(basename "$APP_BUNDLE" .app)" -print0)
 codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 # Capture first: grep -q exits early, and under pipefail codesign's SIGPIPE fails the check.
@@ -83,7 +92,7 @@ retry hdiutil create -ov -srcfolder "$STAGING_DIR" -volname Isolate -fs HFS+ -fo
     "$WORK_DIR/Isolate-rw.dmg" -quiet
 retry hdiutil attach "$WORK_DIR/Isolate-rw.dmg" -nobrowse -noautoopen -noverify \
     -mountpoint "$MOUNT_DIR" -quiet
-SetFile -a C "$MOUNT_DIR" || echo "Could not set the volume icon flag; the DMG will show a generic icon." >&2
+SetFile -a C "$MOUNT_DIR" || { echo "Could not set the volume icon flag." >&2; exit 1; }
 retry hdiutil detach "$MOUNT_DIR" -quiet
 retry hdiutil convert "$WORK_DIR/Isolate-rw.dmg" -ov -format UDZO -o "$WORK_DIR/Isolate.dmg" -quiet
 hdiutil verify "$WORK_DIR/Isolate.dmg" -quiet

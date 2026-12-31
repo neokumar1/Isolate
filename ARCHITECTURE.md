@@ -25,7 +25,7 @@ Isolate is an Apple Silicon macOS app using SwiftUI, SwiftData, AVFoundation, Co
 1. Reserve import state before suspending. Dropped or chosen folders expand to supported audio files off the main actor, in Finder order and without duplicates, and files are processed one at a time. While one separates, iCloud Drive is asked only for the next file, so a cancelled batch does not leave the rest of a folder downloading.
 2. Take the single separation slot and sweep `.partial-*` and `.backup-*` folders left in the cache by an interrupted run. The same sweep runs at launch, and is skipped while a separation is running.
 3. If the source is an evicted iCloud Drive file, request it and wait, cancellably, with no invented percentage. Without a network connection the import fails after about two seconds with a clear message.
-4. Hash the source bytes with the pipeline version (`Isolate-streaming-v4`). Reuse only complete, consistent caches.
+4. Hash the source bytes with the pipeline version (`Isolate-streaming-v5`). Reuse only complete, consistent caches.
 5. Before loading the model, compare the space the result needs (frames × 8 bytes × 5 files, plus 64 MiB) with the volume's available capacity, and fail with the numbers if it is short. The check is skipped when the length or capacity is unknown.
 6. Wait for the shared model load. Cancelling the import ends the wait at once; the load finishes in the background and the next import reuses it.
 7. Decode a float WAV original into a `.partial-<UUID>` staging directory, computing the mono mean and standard deviation in the same streaming pass.

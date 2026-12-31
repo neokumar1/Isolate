@@ -536,7 +536,7 @@ final class SeparationFixTests: XCTestCase {
         context.insert(track)
         try context.save()
         importer.importFiles([source], context: context, engine: engine)
-        while importer.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+        await Hardening.finish(importer)
         XCTAssertEqual(track.vocalStemURL.deletingLastPathComponent().standardizedFileURL, current.standardizedFileURL)
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphaned.path), "The replaced cache must be deleted")
 
@@ -549,14 +549,14 @@ final class SeparationFixTests: XCTestCase {
         context.insert(record(id: "another-source", stems: shared))
         try context.save()
         importer.importFiles([source], context: context, engine: engine)
-        while importer.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+        await Hardening.finish(importer)
         XCTAssertEqual(track.vocalStemURL.deletingLastPathComponent().standardizedFileURL, current.standardizedFileURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: shared.path), "A cache another track uses must be kept")
         XCTAssertTrue(FileManager.default.fileExists(atPath: current.path))
 
         // Unchanged bytes map to the folder the track already uses.
         importer.importFiles([source], context: context, engine: engine)
-        while importer.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+        await Hardening.finish(importer)
         XCTAssertNotNil(StemCache.validFiles(in: current))
 
         // Folders outside the cache root are never deleted.
@@ -591,10 +591,11 @@ final class SeparationFixTests: XCTestCase {
         let engine = AudioEngineManager()
         importer.importFiles([first, good, second], context: container.mainContext, engine: engine)
         var sawBatch = false
-        while importer.isImporting {
+        let finished = await Hardening.wait(timeout: .seconds(10), interval: .milliseconds(5)) {
             if importer.batchCount == 3, importer.currentFileName != nil { sawBatch = true }
-            try await Task.sleep(for: .milliseconds(5))
+            return !importer.isImporting
         }
+        XCTAssertTrue(finished, "The import did not finish within 10 seconds")
         XCTAssertTrue(sawBatch)
         let message = try XCTUnwrap(engine.errorMessage)
         XCTAssertTrue(message.hasPrefix("2 of 3 files could not be imported."), message)
@@ -631,7 +632,7 @@ final class SeparationFixTests: XCTestCase {
         let importer = ImportCoordinator()
         let engine = AudioEngineManager()
         importer.importFiles([folder], context: container.mainContext, engine: engine)
-        while importer.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+        await Hardening.finish(importer)
         XCTAssertTrue(engine.errorMessage?.contains("folder") == true)
     }
 
@@ -646,7 +647,7 @@ final class SeparationFixTests: XCTestCase {
         let importer = ImportCoordinator()
         let engine = AudioEngineManager()
         importer.importFiles([source], context: container.mainContext, engine: engine)
-        while importer.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+        await Hardening.finish(importer)
         let track = try XCTUnwrap(try container.mainContext.fetch(FetchDescriptor<TrackModel>()).first)
         XCTAssertEqual(track.title, "AC/DC - Back")
         try await Task.sleep(for: .milliseconds(200))

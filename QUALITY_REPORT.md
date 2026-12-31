@@ -55,6 +55,8 @@ The app now uses a native `AppIcon.icon` package with four SVG stem layers. Xcod
 
 The earlier local candidate below was built from base commit `13472da629de9edff9f722fe9f3e70496752c9c7` plus the v1.3.0 release-branch changes. It is distinct from the published GitHub Actions package above.
 
+The current `IsolateTests` suite contains 204 tests. Latest `main` CI on macOS 26 ([run 36368190784](https://github.com/neokumar1/Isolate/actions/runs/36368190784)) executed 204 tests, with 4 skipped and 0 failures. The table below is the historical v1.3.0 local result and is left unchanged.
+
 | Current-checkout check | Result |
 | --- | --- |
 | Release build and packaging | Passed; arm64, version 1.3.0, bundled model and licenses |

@@ -1,6 +1,6 @@
 # Project status
 
-## Implemented in 1.3.0
+## Implemented in 1.3.2
 
 - [x] Native SwiftUI library and Nothing-inspired four-channel mixer, with dark, light and match-system themes and Increase Contrast support.
 - [x] Core ML separation with bounded audio buffers, progress, cancellation, disk-space preflight, iCloud Drive downloads, surround downmix and validated cache publication.

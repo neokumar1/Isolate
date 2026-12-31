@@ -47,6 +47,9 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         APP_INTENTS_METADATA_EXTRACTION_ENABLED: NO
         GENERATE_INFOPLIST_FILE: NO
+      configs:
+        Release:
+          ENABLE_PREVIEWS: NO
   IsolateTests:
     type: bundle.unit-test
     platform: macOS
