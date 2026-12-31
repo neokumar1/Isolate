@@ -124,10 +124,10 @@ final class HardeningModelTests: XCTestCase {
 
     func testPreferredComputePathFallsBackWhenTheSelfTestFails() throws {
         var attempted: [MLComputeUnits] = []
-        let verified = try DemucsEngine.verifiedComputePath(load: { units in
+        let verified = try DemucsEngine.verifiedComputePath(load: { (units: MLComputeUnits) -> MLComputeUnits in
             attempted.append(units)
             return units
-        }, reconstructionDB: { units in
+        }, reconstructionDB: { (units: MLComputeUnits) in
             units == .all ? DemucsEngine.selfTestFloorDB : 3
         }, preferred: .cpuAndGPU)
         XCTAssertEqual(attempted.first, .cpuAndGPU)
