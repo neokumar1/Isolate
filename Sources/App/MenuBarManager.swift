@@ -21,10 +21,6 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
     private var pausedIcon: NSImage?
     private var cachedAppearance: NSAppearance.Name?
     
-    public override init() {
-        super.init()
-    }
-    
     public func configure(
         engineManager: AudioEngineManager,
         playlistProvider: @escaping () -> [TrackModel],
@@ -170,7 +166,6 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         guard let engine = engineManager else { return }
         
-        // 1. Current Track Header
         let trackItem = NSMenuItem(
             title: engine.currentTrackName.isEmpty ? "ISOLATE STEM PLAYER" : engine.currentTrackName,
             action: #selector(bringWindowToFront),
@@ -191,7 +186,6 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         
         menu.addItem(NSMenuItem.separator())
         
-        // 2. Play / Pause & Navigation
         let playTitle = engine.isPlaying ? "Pause" : "Play"
         let playItem = NSMenuItem(title: playTitle, action: #selector(togglePlayPause), keyEquivalent: " ")
         playItem.isEnabled = engine.hasLoadedTrack && !engine.isSplitting
@@ -210,7 +204,6 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         
         menu.addItem(NSMenuItem.separator())
         
-        // 3. Stem Quick Actions
         let anySolo = engine.vocalSolo || engine.drumSolo || engine.bassSolo || engine.otherSolo
         let acapellaItem = NSMenuItem(title: "Acapella (Solo Vocals)", action: #selector(applyAcapella), keyEquivalent: "")
         acapellaItem.target = self
@@ -233,7 +226,6 @@ public final class MenuBarManager: NSObject, NSMenuDelegate {
         
         menu.addItem(NSMenuItem.separator())
         
-        // 4. App Window & Quit
         let openItem = NSMenuItem(title: "Open Isolate", action: #selector(bringWindowToFront), keyEquivalent: "o")
         openItem.keyEquivalentModifierMask = [.command]
         openItem.target = self

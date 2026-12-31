@@ -7,32 +7,15 @@ struct LibraryView: View {
     let tracks: [TrackModel]
     
     @Binding var activeMenuTrackID: String?
-    var onRenameTrack: ((TrackModel) -> Void)? = nil
-    var onDeleteTrack: ((TrackModel) -> Void)? = nil
-    var onImport: (() -> Void)? = nil
-    var onOpenSettings: (() -> Void)? = nil
+    var onRenameTrack: (TrackModel) -> Void
+    var onDeleteTrack: (TrackModel) -> Void
+    var onImport: () -> Void
+    var onOpenSettings: () -> Void
     
     @State private var isSettingsHovered = false
     @FocusState private var isSearchFocused: Bool
     
-    // Telemetry Duration State
     @State private var totalDurationSeconds: Double = 0.0
-    
-    public init(
-        tracks: [TrackModel] = [],
-        activeMenuTrackID: Binding<String?> = .constant(nil),
-        onRenameTrack: ((TrackModel) -> Void)? = nil,
-        onDeleteTrack: ((TrackModel) -> Void)? = nil,
-        onImport: (() -> Void)? = nil,
-        onOpenSettings: (() -> Void)? = nil
-    ) {
-        self.tracks = tracks
-        self._activeMenuTrackID = activeMenuTrackID
-        self.onRenameTrack = onRenameTrack
-        self.onDeleteTrack = onDeleteTrack
-        self.onImport = onImport
-        self.onOpenSettings = onOpenSettings
-    }
     
     @State private var totalOriginalBytes: Int64 = 0
     @State private var statisticsTask: Task<Void, Never>?
@@ -69,18 +52,7 @@ struct LibraryView: View {
         }
         statisticsTask = Task {
             let calculation = Task.detached(priority: .utility) {
-                var totalBytes: Int64 = 0
-                var totalSecs: Double = 0.0
-                for pair in urlPairs {
-                    guard !Task.isCancelled else { break }
-                    if let file = try? AVAudioFile(forReading: pair.vocal) {
-                        totalSecs += Double(file.length) / file.processingFormat.sampleRate
-                    } else if let file = try? AVAudioFile(forReading: pair.original) {
-                        totalSecs += Double(file.length) / file.processingFormat.sampleRate
-                        totalBytes += (try? FileManager.default.attributesOfItem(atPath: pair.original.path)[.size] as? Int64) ?? 0
-                    }
-                }
-                return (totalSecs, totalBytes)
+                Self.libraryStatistics(for: urlPairs)
             }
             let statistics = await withTaskCancellationHandler {
                 await calculation.value
@@ -176,7 +148,7 @@ struct LibraryView: View {
                 Haptics.playClick()
                 isSearchFocused = false
                 NSApp.keyWindow?.makeFirstResponder(nil)
-                importTrack()
+                onImport()
             }) {
                 HStack(spacing: 4) {
                     Image(systemName: "plus.circle")
@@ -328,13 +300,13 @@ struct LibraryView: View {
                             isSearchFocused = false
                             NSApp.keyWindow?.makeFirstResponder(nil)
                             activeMenuTrackID = nil
-                            onRenameTrack?(track)
+                            onRenameTrack(track)
                         },
                         onDelete: {
                             isSearchFocused = false
                             NSApp.keyWindow?.makeFirstResponder(nil)
                             activeMenuTrackID = nil
-                            onDeleteTrack?(track)
+                            onDeleteTrack(track)
                         }
                     )
                     .zIndex(zIndexValue)
@@ -411,7 +383,7 @@ struct LibraryView: View {
     private var settingsButton: some View {
         Button(action: {
             Haptics.playClick()
-            onOpenSettings?()
+            onOpenSettings()
         }) {
             HStack(spacing: 4) {
                 Image(systemName: "gearshape")
@@ -437,33 +409,27 @@ struct LibraryView: View {
         }
     }
     
-    private func importTrack() {
-        onImport?()
-    }
-
     private func refreshFolderLabels() {
         folderLabels = Self.folderLabels(for: tracks.map { $0.originalURL.deletingLastPathComponent() })
     }
 
-}
-
-/// Remembers `LibraryView.folderLabels` for the last set of folders. It is not
-/// observable, so reading it never invalidates the view.
-@MainActor
-final class FolderLabelCache {
-    private var folders: Set<URL>?
-    private var labels: [URL: String] = [:]
-    private(set) var buildCount = 0
-
-    func labels(for folders: [URL]) -> [URL: String] {
-        let current = Set(folders)
-        if current != self.folders {
-            self.folders = current
-            labels = LibraryView.folderLabels(for: Array(current))
-            buildCount += 1
+    static func libraryStatistics(for urlPairs: [(vocal: URL, original: URL)]) -> (Double, Int64) {
+        var totalBytes: Int64 = 0
+        var totalSecs: Double = 0.0
+        for pair in urlPairs {
+            guard !Task.isCancelled else { break }
+            if let file = try? AVAudioFile(forReading: pair.vocal) {
+                totalSecs += Double(file.length) / file.processingFormat.sampleRate
+            } else if let file = try? AVAudioFile(forReading: pair.original) {
+                totalSecs += Double(file.length) / file.processingFormat.sampleRate
+            } else {
+                continue
+            }
+            totalBytes += (try? FileManager.default.attributesOfItem(atPath: pair.original.path)[.size] as? Int64) ?? 0
         }
-        return labels
+        return (totalSecs, totalBytes)
     }
+
 }
 
 struct TrackRowView: View {
@@ -652,7 +618,6 @@ struct TrackRowView: View {
     }
 }
 
-// MARK: - Native AppKit Nothing OS Hardware Scroller
 public final class NothingScroller: NSScroller {
     public override class var isCompatibleWithOverlayScrollers: Bool {
         return true
@@ -713,7 +678,6 @@ public final class NothingScroller: NSScroller {
     }
 }
 
-// MARK: - Enclosing NSScrollView Swapper
 struct CustomScrollerModifier: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()

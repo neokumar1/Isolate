@@ -51,13 +51,11 @@ public struct PlayerView: View {
                     .frame(maxHeight: .infinity)
                     .background(GridBackground())
                     
-                    // Fixed Bottom Transport & Mixer Controls (Never Pushed Off-Screen)
                     TransportBar(shortcutsBlocked: isShowingShortcutCard)
                         .layoutPriority(10)
                 }
                 .frame(width: windowGeo.size.width, height: windowGeo.size.height)
                 
-                // HUD Shortcut Cheat Sheet Modal
                 if isShowingShortcutCard {
                     theme.modalBackdrop
                         .ignoresSafeArea()
@@ -168,7 +166,6 @@ public struct PlayerView: View {
                 let artistAlbum = "\(engineManager.trackArtist.uppercased()) • \(engineManager.trackAlbum.uppercased())"
                 MarqueeText(
                     text: artistAlbum,
-                    // macOS 27 already drew the old 10.5/9.5 sizes at 11/10 pt.
                     fontSize: isCompactHeight ? 10 : 11,
                     color: theme.textSecondary,
                     height: isCompactHeight ? 14 : 16
@@ -467,9 +464,9 @@ struct StemChannelView: View {
     let isAnySoloed: Bool
     let isPlaying: Bool
     var isCompactHeight: Bool = false
-    var onToggleMute: (() -> Void)? = nil
-    var onToggleSolo: (() -> Void)? = nil
-    var onResetEQ: (() -> Void)? = nil
+    var onToggleMute: () -> Void
+    var onToggleSolo: () -> Void
+    var onResetEQ: () -> Void
     
     @State private var theme = ThemeManager.shared
     @State private var isMutedHovered = false
@@ -520,14 +517,12 @@ struct StemChannelView: View {
     
     var body: some View {
         VStack(spacing: isCompactHeight ? 4 : 8) {
-            // Top Accent Status Bar
             Rectangle()
                 .fill(topAccentColor)
                 .frame(height: 2)
                 .animation(.easeInOut(duration: 0.15), value: isSoloed)
                 .animation(.easeInOut(duration: 0.15), value: isMuted)
             
-            // Channel Header (Index & Shortcut tag + Stem Title)
             VStack(spacing: 2) {
                 HStack {
                     Text(channelTag)
@@ -550,7 +545,6 @@ struct StemChannelView: View {
             }
             .padding(.top, isCompactHeight ? 1 : 2)
             
-            // Dynamic Island Symmetrical Dot-Matrix Waveform per stem
             StemMeterWaveformView(
                 meter: engineManager.stemMeters[channelIndex],
                 title: title,
@@ -560,10 +554,8 @@ struct StemChannelView: View {
             )
             .frame(height: isCompactHeight ? 22 : 30)
             
-            // Bipolar Stereo Panning Control
             PanKnobView(pan: $pan, channelName: title, isCompactHeight: isCompactHeight)
             
-            // 3-Band Rotary EQ Section (Modular strip with hairlines)
             StemEQChannelStripView(
                 low: $lowGain,
                 mid: $midGain,
@@ -576,7 +568,6 @@ struct StemChannelView: View {
                 onRestoreGlobalEQ: { engineManager.toggleGlobalEQBypass() }
             )
             
-            // Precision Readout Box (% and dB)
             HStack(spacing: 8) {
                 Text("\(Int(volume * 100))%")
                     .font(.custom("DotGothic16-Regular", size: isCompactHeight ? 12 : 13.5))
@@ -605,11 +596,9 @@ struct StemChannelView: View {
             .help("Double-click to reset to 0.0 dB (100%)")
             .padding(.top, isCompactHeight ? 0 : 2)
             
-            // Hardware Fader with Decibel Scale & Machined Thumb
             MeteredFader(meter: engineManager.stemMeters[channelIndex], value: $volume, label: title)
                 .frame(minHeight: isCompactHeight ? 75 : 120, maxHeight: .infinity)
             
-            // Mute & Solo Hardware Switches
             HStack(spacing: isCompactHeight ? 8 : 12) {
                 muteButton
                 soloButton
@@ -638,15 +627,7 @@ struct StemChannelView: View {
         let strokeColor: Color = isMuted ? theme.accentRed : (isMutedHovered ? theme.textSecondary : theme.cardBorder)
         let fg: Color = isMuted ? theme.onAccent : theme.textPrimary
         
-        return Button(action: {
-            if let onToggleMute = onToggleMute {
-                onToggleMute()
-            } else {
-                Haptics.playClick()
-                isMuted.toggle()
-                if isMuted { isSoloed = false }
-            }
-        }) {
+        return Button(action: onToggleMute) {
             Text("M")
                 .font(.custom("DotGothic16-Regular", size: isCompactHeight ? 12 : 13))
                 .fontWeight(.bold)
@@ -671,15 +652,7 @@ struct StemChannelView: View {
         let strokeColor: Color = isSoloed ? theme.accentRed : (isSoloedHovered ? theme.textSecondary : theme.cardBorder)
         let fg: Color = isSoloed ? theme.onAccent : theme.textPrimary
         
-        return Button(action: {
-            if let onToggleSolo = onToggleSolo {
-                onToggleSolo()
-            } else {
-                Haptics.playClick()
-                isSoloed.toggle()
-                if isSoloed { isMuted = false }
-            }
-        }) {
+        return Button(action: onToggleSolo) {
             Text("S")
                 .font(.custom("DotGothic16-Regular", size: isCompactHeight ? 12 : 13))
                 .fontWeight(.bold)
@@ -700,7 +673,6 @@ struct StemChannelView: View {
     }
 }
 
-// MARK: - Nothing Bipolar Stereo Pan Control
 struct PanKnobView: View {
     @Environment(\.isEnabled) private var isEnabled
     @Binding var pan: Float // -1.0 to +1.0
@@ -837,7 +809,6 @@ struct PanKnobView: View {
     }
 }
 
-// MARK: - Rotary 3-Band EQ Knob (-12dB to +12dB)
 struct RotaryEQKnobView: View {
     @Environment(\.isEnabled) private var isEnabled
     let bandName: String
@@ -1011,7 +982,6 @@ struct RotaryEQKnobView: View {
     }
 }
 
-// MARK: - Stem 3-Band EQ Channel Strip Component
 struct StemEQChannelStripView: View {
     @Binding var low: Float
     @Binding var mid: Float
@@ -1020,7 +990,7 @@ struct StemEQChannelStripView: View {
     var isGloballyBypassed: Bool = false
     var channelName: String = ""
     var isCompactHeight: Bool = false
-    var onReset: (() -> Void)? = nil
+    var onReset: () -> Void
     var onRestoreGlobalEQ: (() -> Void)? = nil
     @State private var theme = ThemeManager.shared
     
@@ -1089,18 +1059,7 @@ struct StemEQChannelStripView: View {
                 Spacer()
                 
                 if isModified {
-                    Button(action: {
-                        if let onReset {
-                            onReset()
-                        } else {
-                            Haptics.playAlignment()
-                            withAnimation(.easeOut(duration: 0.1)) {
-                                low = 0.0
-                                mid = 0.0
-                                high = 0.0
-                            }
-                        }
-                    }) {
+                    Button(action: onReset) {
                         Text("[RESET]")
                             .font(.custom("DotGothic16-Regular", size: isCompactHeight ? 7.5 : 8.0))
                             .foregroundColor(theme.accentRed)
@@ -1134,7 +1093,6 @@ struct StemEQChannelStripView: View {
     }
 }
 
-// MARK: - Meter Leaf Views
 // Only these read a stem's meter, so a tap reading re-renders the waveform or clip LED
 // that shows it instead of the channel strip around it.
 
@@ -1167,7 +1125,6 @@ struct MeteredFader: View {
     }
 }
 
-// MARK: - Dynamic Island Symmetrical Dot-Matrix Stem Waveform View
 struct StemDynamicWaveformView: View {
     let title: String
     let magnitudes: [Float]
@@ -1260,7 +1217,6 @@ struct StemDynamicWaveformView: View {
     }
 }
 
-// MARK: - Nothing 50x50 Real-Time RGB Color Dot-Matrix Processor
 public struct DotMatrixCell: Sendable {
     public let r: Float
     public let g: Float
@@ -1323,7 +1279,6 @@ public final class DotMatrixImageProcessor {
     }
 }
 
-// MARK: - Album Art View with Authentic Nothing Hardware Dot-Matrix LED Screen
 struct AlbumArtView: View {
     let image: NSImage?
     var size: CGFloat = 100
@@ -1516,7 +1471,6 @@ struct CornerBrackets: View {
     }
 }
 
-// MARK: - Discrete LED Dot-Matrix Progress Bar with A-B Looping
 struct DotMatrixProgressBar: View {
     @Environment(\.isEnabled) private var isEnabled
     let progress: Double
@@ -2413,7 +2367,6 @@ extension View {
     }
 }
 
-// MARK: - Header Center Telemetry & Visualizer Console Module
 struct HeaderCenterTelemetryModule: View {
     @Environment(AudioEngineManager.self) private var engineManager
     @State private var theme = ThemeManager.shared
@@ -2573,7 +2526,6 @@ struct HUDTopBar: View {
     }
 }
 
-// MARK: - 32-Band Dot-Matrix FFT Spectrum Visualizer
 /// 32 bars of 14 blocks drawn in one Canvas rather than 448 shape views. Block edges are
 /// rounded to device pixels in window coordinates, the way SwiftUI placed the former
 /// per-block views, so the output matches them.
@@ -2673,7 +2625,6 @@ struct Spectrum32BandView: View {
     }
 }
 
-// MARK: - Stem Macro Quick Presets
 struct StemMacroPresetsView: View {
     @Environment(AudioEngineManager.self) private var engineManager
     @State private var theme = ThemeManager.shared
@@ -2803,7 +2754,6 @@ struct StemMacroPresetsView: View {
     }
 }
 
-// MARK: - Stem Balance HUD View with Live VU Meters & Direct Quick Actions
 struct StemBalanceHUDView: View {
     @Environment(AudioEngineManager.self) private var engineManager
     @State private var theme = ThemeManager.shared
@@ -2855,7 +2805,6 @@ struct StemBalanceHUDView: View {
     }
 }
 
-// MARK: - Stem Channel Card Subview
 struct StemChannelCardView: View {
     @Environment(AudioEngineManager.self) private var engineManager
     @State private var theme = ThemeManager.shared
@@ -2992,7 +2941,6 @@ struct StemVUMeterRow: View {
     }
 }
 
-// MARK: - Studio Telemetry HUD Diagnostics View
 struct StudioTelemetryHUDView: View {
     @Environment(AudioEngineManager.self) private var engineManager
     
@@ -3101,7 +3049,6 @@ private struct TelemetryCard: View {
     }
 }
 
-// MARK: - HUD Interactive Parametric Equalizer Curve Visualizer
 struct HUDEqualizerCurveView: View {
     @Environment(AudioEngineManager.self) private var engineManager
     @Environment(\.isEnabled) private var isEnabled
@@ -3175,13 +3122,10 @@ struct HUDEqualizerCurveView: View {
                 let isCurveActive = !isCurrentBypassed && !isCurrentFlat
                 
                 ZStack {
-                    // 1. Grid lines & labels
                     gridLines(w: w, h: h, midY: midY, x100: x100, x1k: x1k, x10k: x10k)
                     
-                    // 2. Real-time FFT Backdrop
                     HUDSpectrumBackdrop(stemIndex: selectedStemIndex, height: h)
                     
-                    // 3. Mathematical Biquad Curve Path
                     curvePath(w: w, h: h, midY: midY)
                         .fill(
                             LinearGradient(
@@ -3200,7 +3144,6 @@ struct HUDEqualizerCurveView: View {
                             style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
                         )
                     
-                    // 4. Interactive Draggable Filter Nodes
                     filterNode(
                         bandIndex: 0,
                         name: "LOW",
@@ -3585,7 +3528,6 @@ struct HUDSpectrumBackdrop: View {
     }
 }
 
-// MARK: - Nothing OS HUD Shortcut Cheat Sheet Modal
 struct ShortcutsHUDModal: View {
     let onClose: () -> Void
     @State private var theme = ThemeManager.shared

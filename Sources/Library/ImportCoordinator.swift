@@ -78,7 +78,7 @@ final class ImportCoordinator {
                     break
                 }
                 batchIndex = index + 1
-                currentFileName = Self.title(for: url)
+                currentFileName = AudioEngineManager.displayTitle(for: url)
                 Self.prefetch(Self.upcoming(after: index, in: audio))
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -100,7 +100,7 @@ final class ImportCoordinator {
                         } else { imported = false }
                     } else if let data = await splitWhenReady(url: url, engine: engine) {
                         // Keep the engine's stored id (`url.path`) so existing libraries still match.
-                        let track = TrackModel(id: data.id, title: Self.title(for: url), originalURL: data.originalURL,
+                        let track = TrackModel(id: data.id, title: AudioEngineManager.displayTitle(for: url), originalURL: data.originalURL,
                             vocalStemURL: data.vocalStemURL, bassStemURL: data.bassStemURL,
                             drumStemURL: data.drumStemURL, otherStemURL: data.otherStemURL)
                         context.insert(track)
@@ -208,33 +208,18 @@ final class ImportCoordinator {
         }
     }
 
-    nonisolated static func title(for url: URL) -> String {
-        AudioEngineManager.displayTitle(for: url)
-    }
-
     /// Deletes a stem folder that a reimport replaced, unless a track still uses it.
-    /// Engine recovery still calls this synchronously; the filesystem delete runs
-    /// off the main actor and finishes before return so callers can observe it.
+    /// Engine recovery still calls this synchronously.
     static func removeReplacedCache(_ directory: URL, context: ModelContext) {
         guard shouldRemoveReplacedCache(directory, context: context) else { return }
-        deleteCacheDirectory(directory)
+        try? FileManager.default.removeItem(at: directory)
     }
 
     private static func deleteReplacedCache(_ directory: URL, context: ModelContext) async {
         guard shouldRemoveReplacedCache(directory, context: context) else { return }
         await Task.detached(priority: .utility) {
-            deleteCacheDirectory(directory)
-        }.value
-    }
-
-    nonisolated private static func deleteCacheDirectory(_ directory: URL) {
-        if Thread.isMainThread {
-            DispatchQueue.global(qos: .utility).sync {
-                try? FileManager.default.removeItem(at: directory)
-            }
-        } else {
             try? FileManager.default.removeItem(at: directory)
-        }
+        }.value
     }
 
     private static func shouldRemoveReplacedCache(_ directory: URL, context: ModelContext) -> Bool {

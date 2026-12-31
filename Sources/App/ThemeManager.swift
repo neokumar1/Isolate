@@ -114,8 +114,6 @@ public final class ThemeManager {
         }
     }
 
-    // MARK: - Semantic Nothing Hardware Design Tokens
-    
     // Backgrounds
     public var background: Color {
         isDark ? Color.black : Color(red: 0.93, green: 0.93, blue: 0.94)

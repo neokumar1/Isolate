@@ -2,14 +2,15 @@ import AppKit
 import SwiftUI
 
 @MainActor
-public final class AppMoveHelper: ObservableObject {
+@Observable
+public final class AppMoveHelper {
     public static let shared = AppMoveHelper()
     
-    @Published public var shouldShowMoveModal = false
-    @Published public var isMoving = false
-    @Published public var moveErrorMessage: String? = nil
+    public var shouldShowMoveModal = false
+    public var isMoving = false
+    public var moveErrorMessage: String? = nil
     /// Set when Applications already holds Isolate; replacing it needs a second click.
-    @Published public var replacementPrompt: String? = nil
+    public var replacementPrompt: String? = nil
     /// When the prompt appeared: the second click of a double-click on MOVE
     /// must not confirm the replacement the first click just asked about.
     private var promptShownAt: TimeInterval = 0

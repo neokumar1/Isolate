@@ -38,7 +38,6 @@ struct CustomFader: View {
             let centerX = geo.size.width / 2.0
             
             ZStack(alignment: .top) {
-                // 1. Full Track Hit Area for Immediate Dragging and Jump-to-Click
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -130,7 +129,6 @@ struct CustomFader: View {
                         .allowsHitTesting(false)
                 }
                 
-                // 3. Vertical Track Slot & Active Level Meter with Peak-Hold Clip LED
                 ZStack(alignment: .top) {
                     let isLit = isClipping || isClippingHeld
                     Circle()
@@ -161,7 +159,6 @@ struct CustomFader: View {
                 .position(x: centerX, y: trackHeight / 2.0)
                 .allowsHitTesting(false)
                 
-                // 4. Machined Hardware Fader Thumb (Nothing OS Style)
                 ZStack {
                     // Cap layout box; clicks fall through to the track hit area
                     Color.clear
