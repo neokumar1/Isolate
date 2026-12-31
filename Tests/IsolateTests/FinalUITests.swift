@@ -6,7 +6,7 @@ import AppKit
 @MainActor
 final class FinalUITests: XCTestCase {
 
-    // MARK: - ui-1: EXPORT control speaks its state
+    // MARK: - EXPORT control speaks its state
 
     func testExportControlAnnouncesStateAndProgress() {
         let idle = TransportBar.exportAccessibility(for: .idle)
@@ -26,7 +26,7 @@ final class FinalUITests: XCTestCase {
         XCTAssertNotEqual(completed.help, rendering.help)
     }
 
-    // MARK: - ui-2: folder labels
+    // MARK: - Folder labels
 
     /// The pairwise definition the per-depth tally replaced.
     private func pairwiseFolderLabels(for folders: [URL]) -> [URL: String] {
@@ -91,7 +91,7 @@ final class FinalUITests: XCTestCase {
         XCTAssertEqual(second[hitsB], "Artist B / Greatest Hits")
     }
 
-    // MARK: - ui-3: marquee measures what it draws
+    // MARK: - Marquee measures what it draws
 
     func testMarqueeTextDrawsAtTheWidthItMeasures() throws {
         try XCTSkipIf(NSFont(name: "DotGothic16-Regular", size: 10) == nil,
@@ -104,7 +104,7 @@ final class FinalUITests: XCTestCase {
         }
     }
 
-    // MARK: - ui-4: resting center under Increase Contrast
+    // MARK: - Resting center under Increase Contrast
 
     func testRestingCenterStaysAboveTheUnlitDotsWithIncreaseContrast() {
         let theme = ThemeManager.shared
@@ -128,7 +128,7 @@ final class FinalUITests: XCTestCase {
         }
     }
 
-    // MARK: - ui-6: HUD EQ captions at compact height
+    // MARK: - HUD EQ captions at compact height
 
     func testHUDEqualizerHidesFrequencyCaptionsOnlyInTheCompactHUD() {
         // HUD height, minus its top bar, divider and the EQ view's vertical padding,

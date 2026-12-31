@@ -116,15 +116,37 @@ enum Hardening {
     nonisolated static let stemFrequencies: [Double] = [440, 660, 110, 880]
 
     static func write(_ url: URL, frames: Int, sample: (Int) -> Float) throws {
+        try write(url, frames: frames, left: sample, right: sample)
+    }
+
+    static func write(_ url: URL, frames: Int, left: (Int) -> Float, right: (Int) -> Float) throws {
         let buffer = AVAudioPCMBuffer(pcmFormat: StreamingAudio.format, frameCapacity: AVAudioFrameCount(frames))!
         buffer.frameLength = buffer.frameCapacity
         for frame in 0..<frames {
-            let value = sample(frame)
-            buffer.floatChannelData![0][frame] = value
-            buffer.floatChannelData![1][frame] = value
+            buffer.floatChannelData![0][frame] = left(frame)
+            buffer.floatChannelData![1][frame] = right(frame)
         }
         let file = try AVAudioFile(forWriting: url, settings: StreamingAudio.settings)
         try file.write(from: buffer)
+    }
+
+    /// Deterministic white noise. Scales 3, -1, -1, -1 sum to silence only while
+    /// all four players render the same source frame.
+    static func noise(_ url: URL, seconds: Double, scale: Float = 1) throws {
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        try write(url, frames: Int(44_100 * seconds)) { (_: Int) -> Float in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return (Float(state >> 40) / Float(1 << 24) * 2 - 1) * 0.1 * scale
+        }
+    }
+
+    static func extract(_ archive: URL, to folder: URL) throws {
+        let unzip = Process()
+        unzip.executableURL = URL(filePath: "/usr/bin/unzip")
+        unzip.arguments = ["-q", archive.path, "-d", folder.path]
+        try unzip.run()
+        unzip.waitUntilExit()
+        XCTAssertEqual(unzip.terminationStatus, 0)
     }
 
     static func tone(_ url: URL, frequency: Double, amplitude: Float = 0.2, seconds: Double = 0.5) throws {

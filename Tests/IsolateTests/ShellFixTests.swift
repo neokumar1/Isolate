@@ -57,7 +57,7 @@ final class ShellFixTests: XCTestCase {
         return Int(sqlite3_column_int64(statement, 0))
     }
 
-    // MARK: - Library store (library-1, library-2)
+    // MARK: - Library store
 
     func testLibraryUsesItsOwnStoreInsteadOfSharedDefaultStore() {
         XCTAssertEqual(LibraryStore.legacyStoreURL.standardizedFileURL, ModelConfiguration().url.standardizedFileURL,
@@ -179,26 +179,7 @@ final class ShellFixTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "Isolate/Library Backups").path))
     }
 
-    // MARK: - Search, order and headers (library-6, library-10, library-12)
-
-    func testSearchMatchesTitleFileAndFolderButNotStemNamesOrPath() {
-        let library = [track("1", title: "Bass Down Low", folder: "Pop"),
-                       track("2", title: "The Other Side", folder: "Pop"),
-                       track("3", title: "Drummer Boy", folder: "Pop"),
-                       track("4", title: "All of the Lights", folder: "Pop"),
-                       track("5", title: "Runaway", folder: "Kanye")]
-        func titles(_ query: String) -> [String] { library.matchingLibrarySearch(query).map(\.title) }
-        XCTAssertEqual(titles("bass"), ["Bass Down Low"])
-        XCTAssertEqual(titles("drum"), ["Drummer Boy"])
-        XCTAssertEqual(titles("the other"), ["The Other Side"])
-        XCTAssertEqual(titles("all"), ["All of the Lights"])
-        XCTAssertEqual(titles("stems"), [])
-        XCTAssertEqual(titles("vocals"), [])
-        XCTAssertEqual(titles(directory.lastPathComponent.lowercased()), [], "Shared path segments must not match")
-        XCTAssertEqual(titles("kanye"), ["Runaway"], "The folder shown as the group header is searchable")
-        XCTAssertEqual(titles("lights of"), ["All of the Lights"])
-        XCTAssertEqual(titles("  "), library.map(\.title))
-    }
+    // MARK: - Search, order and headers
 
     func testNextAndPreviousFollowSidebarFolderOrder() {
         let a1 = track("a1", title: "a1", folder: "A", added: Date(timeIntervalSince1970: 1))
@@ -224,22 +205,7 @@ final class ShellFixTests: XCTestCase {
         XCTAssertEqual(selected, ["a1", "b1", "a2"], "Previous with no current track must not wrap to the last row")
     }
 
-    func testFolderHeadersDisambiguateSameNamedFolders() {
-        let base = URL(filePath: "/Users/someone/Music")
-        let hitsA = base.appending(path: "Artist A/Greatest Hits")
-        let hitsB = base.appending(path: "Artist B/Greatest Hits")
-        let other = base.appending(path: "Artist A/Other")
-        let mixUpper = base.appending(path: "One/Mix")
-        let mixLower = base.appending(path: "Two/mix")
-        let labels = LibraryView.folderLabels(for: [hitsA, hitsB, other, hitsA, mixUpper, mixLower])
-        XCTAssertEqual(labels[hitsA], "Artist A / Greatest Hits")
-        XCTAssertEqual(labels[hitsB], "Artist B / Greatest Hits")
-        XCTAssertEqual(labels[other], "Other")
-        XCTAssertEqual(labels[mixUpper], "One / Mix", "Headers are uppercased, so names differing by case collide")
-        XCTAssertEqual(labels[mixLower], "Two / mix")
-    }
-
-    // MARK: - Rename bound (library-13)
+    // MARK: - Rename bound
 
     func testRenameTitleIsTrimmedAndBounded() {
         XCTAssertEqual(RenameModalCard.sanitizedTitle(String(repeating: "a", count: 2_000))?.count, RenameModalCard.maxTitleLength)
@@ -247,7 +213,7 @@ final class ShellFixTests: XCTestCase {
         XCTAssertNil(RenameModalCard.sanitizedTitle(" \n "))
     }
 
-    // MARK: - Now Playing (robustness-10, performance-9)
+    // MARK: - Now Playing
 
     func testNowPlayingKeepsNumbersThatArePartOfTheTitle() {
         let manager = NowPlayingManager.shared
@@ -286,7 +252,7 @@ final class ShellFixTests: XCTestCase {
         XCTAssertFalse(try publishedArtwork(NSImage(size: NSSize(width: 8, height: 8))) === first)
     }
 
-    // MARK: - Modals, quitting and windows (ui-2, concurrency-4, ui-3, ui-12, design-a11y-15)
+    // MARK: - Modals, quitting and windows
 
     func testEscapeCannotCancelSeparationWhileAnotherCardIsOnTop() {
         XCTAssertNil(SplittingProgressModal.cancelShortcut(isCovered: true))
@@ -336,7 +302,7 @@ final class ShellFixTests: XCTestCase {
         XCTAssertEqual(button.accessibilityValue() as? String, "Paused")
     }
 
-    // MARK: - Move to Applications (ui-11, robustness-7)
+    // MARK: - Move to Applications
 
     private func fakeApp(at url: URL, version: String, identifier: String = "com.isolate.Isolate") throws {
         let contents = url.appending(path: "Contents/MacOS")

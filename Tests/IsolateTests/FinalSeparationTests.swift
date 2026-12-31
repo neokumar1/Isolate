@@ -17,7 +17,7 @@ final class FinalSeparationTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
     }
 
-    // MARK: - iCloud prefetch window (separation-1)
+    // MARK: - iCloud prefetch window
 
     func testICloudPrefetchAsksOnlyForTheNextFile() {
         let files = (1...5).map { directory.appending(path: "\($0).flac") }
@@ -63,7 +63,7 @@ final class FinalSeparationTests: XCTestCase {
         engine.unloadTrack()
     }
 
-    // MARK: - Staging lock (separation-2)
+    // MARK: - Staging lock
 
     func testSweepKeepsStagingThatALiveProcessLocks() throws {
         let fm = FileManager.default
@@ -71,11 +71,13 @@ final class FinalSeparationTests: XCTestCase {
         let live = StemCache.root.appending(path: ".partial-\(UUID().uuidString)")
         let crashed = StemCache.root.appending(path: ".partial-\(UUID().uuidString)")
         let legacy = StemCache.root.appending(path: ".partial-\(UUID().uuidString)")
-        for folder in [live, crashed, legacy] {
+        let backup = StemCache.root.appending(path: ".backup-\(UUID().uuidString)")
+        let published = StemCache.root.appending(path: "published-\(UUID().uuidString)")
+        for folder in [live, crashed, legacy, backup, published] {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data("audio".utf8).write(to: folder.appending(path: "original.wav"))
         }
-        defer { [live, crashed, legacy].forEach { try? fm.removeItem(at: $0) } }
+        defer { [live, crashed, legacy, backup, published].forEach { try? fm.removeItem(at: $0) } }
         // flock locks taken through separate descriptors conflict even within one
         // process, so a held descriptor stands in for another running copy.
         let held = StemCache.lockStaging(live)
@@ -89,6 +91,8 @@ final class FinalSeparationTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: live.appending(path: "original.wav").path))
         XCTAssertFalse(fm.fileExists(atPath: crashed.path))
         XCTAssertFalse(fm.fileExists(atPath: legacy.path), "Staging from an older version has no lock and is abandoned")
+        XCTAssertFalse(fm.fileExists(atPath: backup.path))
+        XCTAssertTrue(fm.fileExists(atPath: published.appending(path: "original.wav").path))
         close(held)
         StemCache.removeAbandonedStaging()
         XCTAssertFalse(fm.fileExists(atPath: live.path))

@@ -7,44 +7,26 @@ import os
 @MainActor
 final class FinalEngineTests: XCTestCase {
     private var directory: URL!
-    private var restoreAutoPlay: (() -> Void)?
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // Hosted tests share one preferences domain; these tests rely on autoplay.
-        let key = "isAutoPlayDisabled"
-        let previous = AppPreferences.defaults.object(forKey: key) as? Bool
-        AppPreferences.defaults.set(false, forKey: key)
-        restoreAutoPlay = {
-            if let previous { AppPreferences.defaults.set(previous, forKey: key) }
-            else { AppPreferences.defaults.removeObject(forKey: key) }
-        }
+        addTeardownBlock(Hardening.disableAutoPlay())
     }
 
     override func tearDownWithError() throws {
-        restoreAutoPlay?()
         try FileManager.default.removeItem(at: directory)
     }
 
     // MARK: - Fixtures
 
-    /// Deterministic white noise in every stem, scaled per stem in model order. Scales
-    /// 3, -1, -1, -1 sum to exact silence only while all four players render the same frame.
     private func noiseTrack(seconds: Double, scales: [Float], folder: String = "stems") throws -> TrackModel {
         let stems = directory.appending(path: folder)
         try FileManager.default.createDirectory(at: stems, withIntermediateDirectories: true)
-        func write(_ url: URL, scale: Float) throws {
-            var state: UInt64 = 0x9E37_79B9_7F4A_7C15
-            try Hardening.write(url, frames: Int(44_100 * seconds)) { _ in
-                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-                return (Float(state >> 40) / Float(1 << 24) * 2 - 1) * 0.1 * scale
-            }
-        }
         let original = stems.appending(path: "original.wav")
-        try write(original, scale: 1)
+        try Hardening.noise(original, seconds: seconds, scale: 1)
         let urls = DemucsEngine.stemNames.map { stems.appending(path: "\($0).wav") }
-        for (url, scale) in zip(urls, scales) { try write(url, scale: scale) }
+        for (url, scale) in zip(urls, scales) { try Hardening.noise(url, seconds: seconds, scale: scale) }
         return TrackModel(id: original.path, title: "Timing Probe", originalURL: original,
                           vocalStemURL: urls[0], bassStemURL: urls[2], drumStemURL: urls[1], otherStemURL: urls[3])
     }
@@ -158,8 +140,7 @@ final class FinalEngineTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(2300))
         }.silentGaps()
         XCTAssertGreaterThanOrEqual(gaps.count, 3, "Expected a gap at each wrap: \(milliseconds(gaps))")
-        // Each wrap waited about 0.11 s at a 512-frame buffer before the fix; the render-timeline
-        // start needs about three IO cycles after the stop.
+        // The render-timeline start needs about three IO cycles after the stop.
         let limit = max(0.06, 5 * engine.outputCycleDuration())
         print("Loop wrap gaps: \(milliseconds(gaps)); IO cycle \(String(format: "%.1f", engine.outputCycleDuration() * 1000)) ms")
         let median = gaps.sorted()[gaps.count / 2]
@@ -212,7 +193,6 @@ final class FinalEngineTests: XCTestCase {
         print("Loop wrap gaps after a pause: \(milliseconds(gaps))")
         XCTAssertEqual(engine.lastStartReport?.watchdogRestarts, 0, "A start after the pause never took effect (\(describe(engine)))")
         XCTAssertFalse(gaps.isEmpty, "Expected a gap at each wrap")
-        // A start mapped through host time left about 0.5 s of silence here, until the watchdog restarted it.
         XCTAssertLessThan(gaps.max() ?? 0, 0.2, "A wrap after the pause went silent too long: \(milliseconds(gaps))")
         engine.unloadTrack()
     }
@@ -220,6 +200,7 @@ final class FinalEngineTests: XCTestCase {
     // MARK: - Reselecting the loaded track
 
     func testReselectingAFinishedTrackPlaysItAgain() async throws {
+        AppPreferences.defaults.set(false, forKey: "isAutoPlayDisabled")
         let short = try noiseTrack(seconds: 0.4, scales: [1, 1, 1, 1], folder: "short")
         let engine = AudioEngineManager()
         await engine.loadTrack(short)
@@ -307,12 +288,10 @@ final class FinalEngineTests: XCTestCase {
         for name in DemucsEngine.stemNames + ["original"] {
             try FileManager.default.copyItem(at: stems.appending(path: "\(name).wav"), to: cache.appending(path: "\(name).wav"))
         }
-        AppPreferences.defaults.set(true, forKey: "isAutoPlayDisabled")
         let engine = AudioEngineManager()
         let request = Task { await engine.loadAndSplitAudio(url: track.originalURL) }
-        let deadline = Date.now.addingTimeInterval(5)
-        while !engine.isSplitting && Date.now < deadline { await Task.yield() }
-        XCTAssertTrue(engine.isSplitting)
+        let splitting = await Hardening.wait(interval: .microseconds(100)) { engine.isSplitting }
+        XCTAssertTrue(splitting)
         // The split cannot finish while this test holds the main actor.
         XCTAssertTrue(Self.idleSleepAssertions().contains("Separating stems"), "Assertions: \(Self.idleSleepAssertions())")
         _ = await request.value

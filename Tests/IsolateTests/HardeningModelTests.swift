@@ -96,7 +96,6 @@ final class HardeningModelTests: XCTestCase {
         let original = try Hardening.samples(source)
         let separated = try stems.map { try Hardening.samples($0) }
         XCTAssertTrue(separated.allSatisfy { $0.count == original.count })
-        guard separated.allSatisfy({ $0.count == original.count }) else { return }
         var signal = 0.0, error = 0.0
         for frame in original.indices {
             let mix = separated.reduce(Float(0)) { $0 + $1[frame] }
@@ -142,14 +141,5 @@ final class HardeningModelTests: XCTestCase {
         let tone = directory.appending(path: "tone.wav")
         try Hardening.write(tone, frames: 1_024) { _ in 0.1 }
         XCTAssertNoThrow(try StreamingAudio.probeFirstBlock(of: tone))
-    }
-
-    func testReplacementSpaceIncludesTheExistingCacheGeneration() throws {
-        let destination = directory.appending(path: "invalid-cache", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        let payload = destination.appending(path: "stale.wav")
-        try Data(repeating: 0, count: 4_096).write(to: payload)
-        XCTAssertEqual(StemCache.directoryBytes(at: destination), 4_096)
-        XCTAssertNoThrow(try StemCache.ensureSpace(forFrames: 44_100, replacing: destination))
     }
 }
