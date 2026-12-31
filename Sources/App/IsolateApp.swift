@@ -96,6 +96,7 @@ struct IsolateApp: App {
 @MainActor
 final class IsolateAppDelegate: NSObject, NSApplicationDelegate {
     weak var engineManager: AudioEngineManager?
+    weak var importer: ImportCoordinator?
 
     enum PendingWork: Equatable {
         case separation
@@ -103,15 +104,17 @@ final class IsolateAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A finished export only shows COMPLETED briefly and needs no confirmation.
-    static func pendingWork(isSplitting: Bool, exportState: ExportState) -> PendingWork? {
-        if isSplitting { return .separation }
+    /// A batch import still counts between files, when the engine is idle.
+    static func pendingWork(isSplitting: Bool, exportState: ExportState, isImporting: Bool = false) -> PendingWork? {
+        if isSplitting || isImporting { return .separation }
         if case .exporting = exportState { return .export }
         return nil
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let engine = engineManager,
-              let work = Self.pendingWork(isSplitting: engine.isSplitting, exportState: engine.exportState) else {
+              let work = Self.pendingWork(isSplitting: engine.isSplitting, exportState: engine.exportState,
+                                          isImporting: importer?.isImporting ?? false) else {
             return .terminateNow
         }
         let alert = NSAlert()
@@ -132,8 +135,9 @@ final class IsolateAppDelegate: NSObject, NSApplicationDelegate {
         // Quit once the cancelled work has removed its temporary files.
         switch work {
         case .separation:
+            importer?.cancel()
             engine.cancelSplitAudio()
-            Self.replyToTermination(within: .seconds(15), when: { !engine.isSplitting })
+            Self.replyToTermination(within: .seconds(15), when: { !engine.isSplitting && !(self.importer?.isImporting ?? false) })
         case .export:
             engine.cancelExport()
             Self.replyToTermination(within: .seconds(5), when: { !engine.isExporting })
@@ -168,6 +172,8 @@ struct SplittingProgressModal: View {
     var fileName: String? = nil
     var batchIndex = 0
     var batchCount = 0
+    var isCancellingBatch = false
+    var onCancel: (() -> Void)? = nil
     @Environment(AudioEngineManager.self) private var engineManager
     @State private var theme = ThemeManager.shared
 
@@ -176,7 +182,7 @@ struct SplittingProgressModal: View {
     }
 
     var body: some View {
-        let isCancelling = engineManager.lastImportCancelled
+        let isCancelling = isCancellingBatch || engineManager.lastImportCancelled
         ZStack {
             theme.modalBackdrop
             VStack(spacing: 20) {
@@ -212,6 +218,7 @@ struct SplittingProgressModal: View {
                     .foregroundStyle(theme.textMuted)
                 Button(action: {
                     Haptics.playClick()
+                    onCancel?()
                     engineManager.cancelSplitAudio()
                 }) {
                     Text(isCancelling ? "CANCELLING…" : (batchCount > 1 ? "CANCEL ALL (\(batchCount - batchIndex + 1) LEFT)" : "CANCEL IMPORT"))
@@ -285,6 +292,7 @@ struct ContentView: View {
         HStack(spacing: 0) {
             if isSidebarVisible {
                 LibraryView(
+                    tracks: tracks,
                     activeMenuTrackID: $activeMenuTrackID,
                     onRenameTrack: { track in
                         activeMenuTrackID = nil
@@ -370,11 +378,13 @@ struct ContentView: View {
         }
         .overlay {
             // Stay up between the files of a batch instead of flashing the player.
-            if engineManager.isSplitting || (importer.batchCount > 1 && importer.batchIndex < importer.batchCount) {
+            if engineManager.isSplitting || (importer.isImporting && importer.batchCount > 0) {
                 SplittingProgressModal(isCovered: isShowingSettingsModal || isShowingDeleteModal,
                                        fileName: importer.currentFileName,
                                        batchIndex: importer.batchIndex,
-                                       batchCount: importer.batchCount)
+                                       batchCount: importer.batchCount,
+                                       isCancellingBatch: importer.isCancelling,
+                                       onCancel: { importer.cancel() })
             } else if isTargeted {
                 Text("DROP AUDIO TO IMPORT")
                     .font(.custom("DotGothic16-Regular", size: 24))
@@ -447,7 +457,11 @@ struct ContentView: View {
                             }
                             let wasActive = engineManager.currentTrackID == track.id
                             let stemDir = track.vocalStemURL.deletingLastPathComponent()
-                            let sharedCache = tracks.contains { $0.id != track.id && $0.vocalStemURL.deletingLastPathComponent() == stemDir }
+                            let stemPath = stemDir.standardizedFileURL.path
+                            let sharedCache = tracks.contains {
+                                $0.id != track.id
+                                    && $0.vocalStemURL.deletingLastPathComponent().standardizedFileURL.path == stemPath
+                            }
                             modelContext.delete(track)
                             do { try modelContext.save() }
                             catch {
@@ -456,9 +470,17 @@ struct ContentView: View {
                                 return
                             }
                             if wasActive { engineManager.unloadTrack() }
-                            if !sharedCache, StemCache.owns(stemDir), FileManager.default.fileExists(atPath: stemDir.path) {
-                                do { try FileManager.default.removeItem(at: stemDir) }
-                                catch { engineManager.showError("Track removed; cached audio could not be cleaned up: \(error.localizedDescription)") }
+                            if !sharedCache, StemCache.owns(stemDir) {
+                                let directory = stemDir
+                                Task.detached(priority: .utility) {
+                                    guard FileManager.default.fileExists(atPath: directory.standardizedFileURL.path) else { return }
+                                    do { try FileManager.default.removeItem(at: directory) }
+                                    catch {
+                                        await MainActor.run {
+                                            engineManager.showError("Track removed; cached audio could not be cleaned up: \(error.localizedDescription)")
+                                        }
+                                    }
+                                }
                             }
                             isShowingDeleteModal = false
                         }
@@ -524,6 +546,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            (NSApp.delegate as? IsolateAppDelegate)?.importer = importer
             theme.updateWindowAppearance()
             appMoveHelper.checkLocationOnStartup()
             // Reclaim staging folders left by a quit or crash mid-separation.
@@ -854,6 +877,9 @@ struct DeleteModalCard: View {
 struct WindowAccessor: NSViewRepresentable {
     final class Coordinator: NSObject {
         weak var window: NSWindow?
+        weak var styledWindow: NSWindow?
+        var lastIsDark: Bool?
+        var lastTheme: HardwareTheme?
 
         static let frameAutosaveName = "IsolateMainWindow"
         static let defaultContentSize = NSSize(width: 1280, height: 800)
@@ -933,29 +959,40 @@ struct WindowAccessor: NSViewRepresentable {
     }
     
     private func applyWindowStyling(to window: NSWindow, context: Context) {
-        window.title = ""
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.titlebarSeparatorStyle = .none
-        window.styleMask.insert(.fullSizeContentView)
-        window.isOpaque = false
-        let isDark = ThemeManager.shared.isDark
-        window.backgroundColor = isDark ? .black : NSColor(red: 0.93, green: 0.93, blue: 0.94, alpha: 1.0)
-        window.appearance = ThemeManager.shared.currentTheme == .system ? nil : NSAppearance(named: isDark ? .darkAqua : .aqua)
-        window.minSize = NSSize(width: 960, height: 580)
-        window.isMovableByWindowBackground = false
-        window.tabbingMode = .disallowed
-        
-        if window.toolbar == nil {
-            let toolbar = NSToolbar(identifier: "IsolateMainWindowToolbar")
-            toolbar.displayMode = .iconOnly
-            toolbar.showsBaselineSeparator = false
-            window.toolbar = toolbar
-            window.toolbarStyle = .unified
+        let coordinator = context.coordinator
+        if coordinator.styledWindow !== window {
+            window.title = ""
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+            window.styleMask.insert(.fullSizeContentView)
+            window.isOpaque = false
+            window.minSize = NSSize(width: 960, height: 580)
+            window.isMovableByWindowBackground = false
+            window.tabbingMode = .disallowed
+            if window.toolbar == nil {
+                let toolbar = NSToolbar(identifier: "IsolateMainWindowToolbar")
+                toolbar.displayMode = .iconOnly
+                toolbar.showsBaselineSeparator = false
+                window.toolbar = toolbar
+                window.toolbarStyle = .unified
+            }
+            coordinator.styledWindow = window
+            coordinator.lastIsDark = nil
+            coordinator.lastTheme = nil
         }
-        
-        context.coordinator.attach(to: window)
-        
+
+        let isDark = ThemeManager.shared.isDark
+        let theme = ThemeManager.shared.currentTheme
+        if coordinator.lastIsDark != isDark || coordinator.lastTheme != theme {
+            window.backgroundColor = isDark ? .black : NSColor(red: 0.93, green: 0.93, blue: 0.94, alpha: 1.0)
+            window.appearance = theme == .system ? nil : NSAppearance(named: isDark ? .darkAqua : .aqua)
+            coordinator.lastIsDark = isDark
+            coordinator.lastTheme = theme
+        }
+
+        coordinator.attach(to: window)
+
         if window.styleMask.contains(.fullScreen) {
             window.toolbar?.isVisible = false
         }

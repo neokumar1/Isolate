@@ -43,44 +43,75 @@ public final class NowPlayingManager: NSObject {
     private func setupRemoteCommands() {
         let commandCenter = MPRemoteCommandCenter.shared()
         
-        // MediaPlayer may invoke handlers off the main thread. Queue UI/audio state
-        // changes on the main actor and acknowledge that the command was accepted.
+        // MediaPlayer may invoke handlers off the main thread.
         commandCenter.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let engine = self.engineManager, !engine.isPlaying else { return }
-                engine.togglePlayback()
-            }
-            return .success
+            self?.onMain { $0.handlePlay() } ?? .commandFailed
         }
         commandCenter.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let engine = self.engineManager, engine.isPlaying else { return }
-                engine.togglePlayback()
-            }
-            return .success
+            self?.onMain { $0.handlePause() } ?? .commandFailed
         }
         commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.engineManager?.togglePlayback() }
-            return .success
+            self?.onMain { $0.handleTogglePlayPause() } ?? .commandFailed
         }
         commandCenter.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.playNextTrack() }
-            return .success
+            self?.onMain { $0.handleSkip(forward: true) } ?? .commandFailed
         }
         commandCenter.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.playPreviousTrack() }
-            return .success
+            self?.onMain { $0.handleSkip(forward: false) } ?? .commandFailed
         }
         commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let position = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime,
                   position.isFinite else { return .commandFailed }
-            Task { @MainActor in
-                guard let engine = self?.engineManager, !engine.isSplitting,
-                      let duration = engine.totalTrackDuration, duration > 0 else { return }
-                engine.seek(toPercentage: position / duration)
-            }
-            return .success
+            return self?.onMain { $0.handleSeek(position) } ?? .commandFailed
         }
+    }
+
+    private func onMain(_ body: @escaping @MainActor (NowPlayingManager) -> MPRemoteCommandHandlerStatus) -> MPRemoteCommandHandlerStatus {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { body(self) }
+        }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated { body(self) } }
+    }
+
+    private func handlePlay() -> MPRemoteCommandHandlerStatus {
+        guard let engine = engineManager else { return .commandFailed }
+        guard engine.hasLoadedTrack else { return .noSuchContent }
+        guard !engine.isSplitting else { return .commandFailed }
+        if !engine.isPlaying { engine.togglePlayback() }
+        return .success
+    }
+
+    private func handlePause() -> MPRemoteCommandHandlerStatus {
+        guard let engine = engineManager else { return .commandFailed }
+        guard engine.hasLoadedTrack else { return .noSuchContent }
+        guard !engine.isSplitting else { return .commandFailed }
+        if engine.isPlaying { engine.togglePlayback() }
+        return .success
+    }
+
+    private func handleTogglePlayPause() -> MPRemoteCommandHandlerStatus {
+        guard let engine = engineManager else { return .commandFailed }
+        guard engine.hasLoadedTrack else { return .noSuchContent }
+        guard !engine.isSplitting else { return .commandFailed }
+        engine.togglePlayback()
+        return .success
+    }
+
+    private func handleSkip(forward: Bool) -> MPRemoteCommandHandlerStatus {
+        guard engineManager != nil else { return .commandFailed }
+        guard engineManager?.isSplitting != true else { return .commandFailed }
+        guard let tracks = playlistProvider?(), !tracks.isEmpty else { return .noSuchContent }
+        if !forward, engineManager?.currentTrackID == nil { return .noActionableNowPlayingItem }
+        if forward { playNextTrack() } else { playPreviousTrack() }
+        return .success
+    }
+
+    private func handleSeek(_ position: TimeInterval) -> MPRemoteCommandHandlerStatus {
+        guard let engine = engineManager else { return .commandFailed }
+        guard !engine.isSplitting else { return .commandFailed }
+        guard let duration = engine.totalTrackDuration, duration > 0 else { return .noSuchContent }
+        engine.seek(toPercentage: position / duration)
+        return .success
     }
 
     public func playNextTrack() {
@@ -105,7 +136,7 @@ public final class NowPlayingManager: NSObject {
             return
         }
         
-        let currentIndex = tracks.firstIndex(where: { $0.id == engine.currentTrackID }) ?? 0
+        guard let currentIndex = tracks.firstIndex(where: { $0.id == engine.currentTrackID }) else { return }
         let prevIndex = (currentIndex - 1 + tracks.count) % tracks.count
         let prevTrack = tracks[prevIndex]
         trackSelectHandler?(prevTrack)

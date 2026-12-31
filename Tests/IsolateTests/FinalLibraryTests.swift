@@ -337,4 +337,14 @@ final class FinalLibraryTests: XCTestCase {
         XCTAssertEqual(MenuBarManager.batchCompletionTitle(count: 1), "Stems Ready")
         XCTAssertEqual(MenuBarManager.batchCompletionTitle(count: 3), "Stems Ready (3 Tracks)")
     }
+
+    func testSaveFailureNamesSkippedRemainder() {
+        struct SaveError: LocalizedError { var errorDescription: String? { "disk full" } }
+        XCTAssertEqual(ImportCoordinator.saveFailureMessage(SaveError(), remaining: 0),
+                       "Could not save the library: disk full")
+        XCTAssertEqual(ImportCoordinator.saveFailureMessage(SaveError(), remaining: 1),
+                       "Could not save the library: disk full 1 remaining file was not imported.")
+        XCTAssertEqual(ImportCoordinator.saveFailureMessage(SaveError(), remaining: 3),
+                       "Could not save the library: disk full 3 remaining files were not imported.")
+    }
 }

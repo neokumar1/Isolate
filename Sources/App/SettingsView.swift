@@ -15,19 +15,14 @@ public final class AppSettings {
     
     public var hardwareTheme: String {
         didSet {
-            AppPreferences.defaults.set(hardwareTheme, forKey: "hardwareTheme")
             ThemeManager.shared.applyTheme(HardwareTheme(rawValue: hardwareTheme) ?? .system)
-            Haptics.playClick()
         }
     }
     
     public var isMenuBarMiniPlayerEnabled: Bool {
         didSet {
             AppPreferences.defaults.set(!isMenuBarMiniPlayerEnabled, forKey: "isMenuBarDisabled")
-            let enabled = isMenuBarMiniPlayerEnabled
-            Task { @MainActor in
-                MenuBarManager.shared.setEnabled(enabled)
-            }
+            MenuBarManager.shared.setEnabled(isMenuBarMiniPlayerEnabled)
             if isMenuBarMiniPlayerEnabled {
                 Haptics.playClick()
             }
@@ -65,16 +60,6 @@ public final class AppSettings {
         self.waveformSensitivity = savedSensitivity > 0 ? savedSensitivity : 1.0
     }
     
-    public func reloadFromStorage() {
-        self.defaultExportFormat = AudioExporter.Format(rawValue: AppPreferences.defaults.string(forKey: "defaultExportFormat") ?? "WAV")?.rawValue ?? "WAV"
-        self.hardwareTheme = AppPreferences.defaults.string(forKey: "hardwareTheme") ?? "system"
-        self.isMenuBarMiniPlayerEnabled = !AppPreferences.defaults.bool(forKey: "isMenuBarDisabled")
-        self.isHapticsEnabled = !AppPreferences.defaults.bool(forKey: "isHapticsDisabled")
-        self.isAutoPlayOnSelect = !AppPreferences.defaults.bool(forKey: "isAutoPlayDisabled")
-        let savedSensitivity = AppPreferences.defaults.double(forKey: "waveformSensitivity")
-        self.waveformSensitivity = savedSensitivity > 0 ? savedSensitivity : 1.0
-    }
-    
     public func resetToDefaults() {
         defaultExportFormat = "WAV"
         hardwareTheme = "system"
@@ -82,9 +67,7 @@ public final class AppSettings {
         isHapticsEnabled = true
         isAutoPlayOnSelect = true
         waveformSensitivity = 1.0
-        Task { @MainActor in
-            MenuBarManager.shared.setEnabled(true)
-        }
+        MenuBarManager.shared.setEnabled(true)
         ThemeManager.shared.applyTheme(.system)
         Haptics.playClick()
     }
@@ -286,13 +269,7 @@ struct SettingsModalCard: View {
                 title: "MENU BAR MINI CONTROLLER",
                 subtitle: "Discreet macOS status bar item with quick stem controls"
             ) {
-                toggleSwitch("Menu bar controller", isOn: Binding(
-                    get: { settings.isMenuBarMiniPlayerEnabled },
-                    set: { newVal in
-                        settings.isMenuBarMiniPlayerEnabled = newVal
-                        MenuBarManager.shared.setEnabled(newVal)
-                    }
-                ))
+                toggleSwitch("Menu bar controller", isOn: $settings.isMenuBarMiniPlayerEnabled)
             }
             
             // Setting 4: Haptic Feedback
@@ -403,7 +380,6 @@ struct SettingsModalCard: View {
         return Button(action: {
             Haptics.playClick()
             settings.hardwareTheme = themeName
-            ThemeManager.shared.currentTheme = HardwareTheme(rawValue: themeName) ?? .system
         }) {
             Text(label)
                 .font(.custom("DotGothic16-Regular", size: 10))

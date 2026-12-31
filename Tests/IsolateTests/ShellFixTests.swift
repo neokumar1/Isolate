@@ -219,6 +219,9 @@ final class ShellFixTests: XCTestCase {
         manager.playNextTrack()
         manager.playPreviousTrack()
         XCTAssertEqual(selected, ["a1", "b1", "a2"], "Next goes to the row below, not the next import")
+        engine.currentTrackID = nil
+        manager.playPreviousTrack()
+        XCTAssertEqual(selected, ["a1", "b1", "a2"], "Previous with no current track must not wrap to the last row")
     }
 
     func testFolderHeadersDisambiguateSameNamedFolders() {
@@ -294,6 +297,8 @@ final class ShellFixTests: XCTestCase {
         XCTAssertNil(IsolateAppDelegate.pendingWork(isSplitting: false, exportState: .idle))
         XCTAssertNil(IsolateAppDelegate.pendingWork(isSplitting: false, exportState: .completed))
         XCTAssertEqual(IsolateAppDelegate.pendingWork(isSplitting: true, exportState: .idle), .separation)
+        XCTAssertEqual(IsolateAppDelegate.pendingWork(isSplitting: false, exportState: .idle, isImporting: true), .separation,
+                       "Quitting between batch files must still ask")
         XCTAssertEqual(IsolateAppDelegate.pendingWork(isSplitting: false, exportState: .exporting(stage: "RENDERING", percent: 0.4)),
                        .export)
         let delegate = IsolateAppDelegate()
@@ -363,11 +368,14 @@ final class ShellFixTests: XCTestCase {
                        "A refused install leaves no staging copy behind")
 
         try AppMoveHelper.install(from: source, to: destination, replacingExisting: true, retire: {
-            try FileManager.default.moveItem(at: $0, to: trash.appending(path: $0.lastPathComponent))
+            try FileManager.default.moveItem(at: $0, to: trash.appending(path: "Isolate.app"))
         })
         XCTAssertEqual(AppMoveHelper.installedInfo(at: destination)?.version, "1.3.0")
         XCTAssertEqual(AppMoveHelper.installedInfo(at: trash.appending(path: "Isolate.app"))?.version, "9.9.0",
                        "The replaced copy is retired, not deleted")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: applications.path)
+            .filter { $0.hasPrefix(".Isolate-") }
+        XCTAssertEqual(leftovers, [], "Staging and backup copies must not remain after a successful replace")
         XCTAssertFalse(hasQuarantine(destination.appending(path: "Contents/MacOS/Isolate")),
                        "The installed copy must not be translocated again")
         XCTAssertTrue(hasQuarantine(executable), "The source is left untouched")
