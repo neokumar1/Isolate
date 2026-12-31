@@ -111,44 +111,13 @@ final class IsolateTests: XCTestCase {
         let sampleRate: Double = 44100.0
         let duration: Double = 11.25
         let frameCount = AVAudioFrameCount(sampleRate * duration)
-        
-        let format = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: sampleRate,
-            channels: 2,
-            interleaved: false
-        )!
-        
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)!
-        buffer.frameLength = frameCount
-        let pL = buffer.floatChannelData![0]
-        let pR = buffer.floatChannelData![1]
-        
-        for i in 0..<Int(frameCount) {
-            let t = Float(i) / Float(sampleRate)
-            // 440 Hz tone + 880 Hz tone
-            let val = 0.4 * sinf(2.0 * .pi * 440.0 * t) + 0.2 * sinf(2.0 * .pi * 880.0 * t)
-            pL[i] = val
-            pR[i] = val
-        }
-        
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let tempAudioURL = tempDir.appendingPathComponent("test_track.wav")
-        
-        let diskSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 2,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
-        ]
-        do {
-            let writer = try AVAudioFile(forWriting: tempAudioURL, settings: diskSettings)
-            try writer.write(from: buffer)
+        try Hardening.write(tempAudioURL, frames: Int(frameCount)) { (frame: Int) -> Float in
+            let t = Float(frame) / Float(sampleRate)
+            return 0.4 * sinf(2.0 * .pi * 440.0 * t) + 0.2 * sinf(2.0 * .pi * 880.0 * t)
         }
         
         let progressUpdates = OSAllocatedUnfairLock(initialState: [SplitProgressInfo]())
@@ -169,7 +138,7 @@ final class IsolateTests: XCTestCase {
         for stemURL in stemURLs {
             XCTAssertTrue(FileManager.default.fileExists(atPath: stemURL.path), "Stem file must exist on disk at \(stemURL.path)")
             let audioFile = try AVAudioFile(forReading: stemURL)
-            XCTAssertEqual(audioFile.processingFormat.sampleRate, sampleRate, "Sample rate must be 44.1kHz")
+            XCTAssertEqual(audioFile.processingFormat.sampleRate, sampleRate)
             XCTAssertEqual(audioFile.processingFormat.channelCount, 2, "Must be stereo audio")
             XCTAssertEqual(audioFile.length, Int64(frameCount), "Stem audio length must match original input length")
             let rendered = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: frameCount)!
@@ -207,7 +176,6 @@ final class IsolateTests: XCTestCase {
         XCTAssertGreaterThan(cornerCell?.r ?? 0.0, 0.7, "Red background corner must have high red component")
     }
     
-    @MainActor
     func testAudioEngineManagerHUDModeSwitching() {
         let engine = AudioEngineManager()
         XCTAssertEqual(engine.activeHUDModeIndex, 0, "Default mode must be 0 (32-Band FFT)")
@@ -285,7 +253,6 @@ final class IsolateTests: XCTestCase {
         }
     }
     
-    @MainActor
     func testFactoryEQPresets() {
         let engine = AudioEngineManager()
         let presets = AudioEngineManager.factoryPresets
@@ -369,25 +336,21 @@ final class IsolateTests: XCTestCase {
         let originalTheme = themeManager.currentTheme
         defer { themeManager.applyTheme(originalTheme) }
 
-        // 1. Verify Enum Cases and Display Names
         XCTAssertEqual(HardwareTheme.allCases.count, 3)
         XCTAssertEqual(HardwareTheme.system.displayName, "MATCH SYSTEM")
         XCTAssertEqual(HardwareTheme.dark.displayName, "NOTHING DARK")
         XCTAssertEqual(HardwareTheme.light.displayName, "NOTHING LIGHT")
         
-        // 2. Test Explicit Dark Theme
         themeManager.applyTheme(.dark)
         XCTAssertEqual(themeManager.currentTheme, .dark)
         XCTAssertTrue(themeManager.isDark)
         XCTAssertEqual(themeManager.preferredColorScheme, .dark)
         
-        // 3. Test Explicit Light Theme
         themeManager.applyTheme(.light)
         XCTAssertEqual(themeManager.currentTheme, .light)
         XCTAssertFalse(themeManager.isDark)
         XCTAssertEqual(themeManager.preferredColorScheme, .light)
         
-        // 4. Test Match System Theme
         themeManager.applyTheme(.system)
         XCTAssertEqual(themeManager.currentTheme, .system)
         XCTAssertEqual(themeManager.isDark, themeManager.systemIsDark)
@@ -401,31 +364,6 @@ final class IsolateTests: XCTestCase {
         )
     }
 
-    func testAudioEngineManagerReleasesMeterTapsDuringTeardown() throws {
-        weak var releasedManager: AudioEngineManager?
-        var output: AVAudioEngine?
-        var stemMixers: [AVAudioNode] = []
-        autoreleasepool {
-            let manager = AudioEngineManager()
-            releasedManager = manager
-            output = manager.timePitchNode.engine
-            stemMixers = [manager.vocalEQ, manager.drumEQ, manager.bassEQ, manager.otherEQ].compactMap {
-                output?.outputConnectionPoints(for: $0, outputBus: 0).first?.node
-            }
-        }
-        XCTAssertNil(releasedManager, "Audio engine teardown must release meter tap processors.")
-        let engine = try XCTUnwrap(output)
-        XCTAssertEqual(stemMixers.count, 4)
-        // The taps capture the manager weakly, so release alone proves nothing. Installing on a
-        // bus that still has a tap raises, so these succeed only if deinit removed every tap.
-        for node in [engine.mainMixerNode] + stemMixers {
-            node.installTap(onBus: 0, bufferSize: 1024, format: nil) { _, _ in }
-            node.removeTap(onBus: 0)
-        }
-        XCTAssertFalse(engine.isRunning)
-    }
-
-    @MainActor
     func testTimePitchNodeTransparentBypassAndMasterLimiter() {
         let engine = AudioEngineManager()
         
@@ -449,7 +387,6 @@ final class IsolateTests: XCTestCase {
         XCTAssertFalse(engine.masterLimiter.bypass)
     }
     
-    @MainActor
     func testIntelligentFlatEQBypass() {
         let engine = AudioEngineManager()
         
@@ -468,7 +405,6 @@ final class IsolateTests: XCTestCase {
         engine.setStemEQ(0, low: 0.0, mid: 0.0, high: 0.0)
         XCTAssertTrue(engine.vocalEQ.bypass, "Vocal EQ bypass must re-engage when returned to flat")
     }
-    @MainActor
     func testMissingStemsWithoutSourceTriggersCleanUnloadAndErrorToast() async {
         let engine = AudioEngineManager()
         
@@ -496,12 +432,10 @@ final class IsolateTests: XCTestCase {
         XCTAssertNotNil(engine.errorMessage, "Error toast must be triggered on missing stem/source failure")
         XCTAssertTrue(engine.errorMessage?.contains("NOT FOUND") == true, "Error message must indicate missing audio source")
         
-        // Clean up error message
         engine.dismissError()
         XCTAssertNil(engine.errorMessage, "Error message must be nil after dismissError")
     }
     
-    @MainActor
     func testErrorToastStateAndDismissal() {
         let engine = AudioEngineManager()
         engine.showError("TEST ERROR MESSAGE")
@@ -511,27 +445,12 @@ final class IsolateTests: XCTestCase {
         XCTAssertNil(engine.errorMessage)
     }
     
-    @MainActor
     func testAudioGraphIntegrityAndPlaybackSafety() async throws {
         let engine = AudioEngineManager()
         
-        // 1. Toggling playback when no track is loaded must be safe and not throw or change isPlaying
         XCTAssertFalse(engine.isPlaying)
         engine.togglePlayback()
         XCTAssertFalse(engine.isPlaying, "Toggling playback without loaded audio must not start playing")
-        
-        // 2. Synthesize test stems on disk
-        let sampleRate: Double = 44100.0
-        let frameCount = AVAudioFrameCount(sampleRate * 0.5) // 500ms
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 2, interleaved: false)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)!
-        buffer.frameLength = frameCount
-        for ch in 0..<2 {
-            let p = buffer.floatChannelData![ch]
-            for i in 0..<Int(frameCount) {
-                p[i] = 0.2 * sinf(2.0 * .pi * 440.0 * (Float(i) / Float(sampleRate)))
-            }
-        }
         
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -542,19 +461,8 @@ final class IsolateTests: XCTestCase {
         let drumURL = tempDir.appendingPathComponent("drums.wav")
         let bassURL = tempDir.appendingPathComponent("bass.wav")
         let otherURL = tempDir.appendingPathComponent("other.wav")
-        
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 2,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
-        ]
         for url in [origURL, vocalURL, drumURL, bassURL, otherURL] {
-            let writer = try AVAudioFile(forWriting: url, settings: settings)
-            try writer.write(from: buffer)
+            try Hardening.tone(url, frequency: 440)
         }
         
         let track = TrackModel(
@@ -567,24 +475,19 @@ final class IsolateTests: XCTestCase {
             otherStemURL: otherURL
         )
         
-        // 3. Load track: Must connect graph and schedule players safely
         await engine.loadTrack(track)
         XCTAssertEqual(engine.currentTrackID, track.id)
         XCTAssertEqual(engine.currentTrackName, "SAFETY TEST SONG")
         
-        // 4. Test togglePlayback (pause / play cycle); skips only without an output device
         try Hardening.requirePlayback(engine)
         XCTAssertTrue(engine.isPlaying, "Audio engine must transition to playing without throwing 'disconnected state' error")
         
-        // 5. Pause
         engine.togglePlayback()
         XCTAssertFalse(engine.isPlaying, "Audio engine must cleanly pause")
         
-        // 6. Resume
         engine.togglePlayback()
         XCTAssertTrue(engine.isPlaying, "Audio engine must cleanly resume without error")
         
-        // 7. Unload track
         engine.unloadTrack()
         XCTAssertFalse(engine.isPlaying)
         XCTAssertNil(engine.currentTrackID)

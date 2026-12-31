@@ -23,7 +23,7 @@ final class SuiteHardeningTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
     }
 
-    // MARK: - New imports and stem order (tests-2, tests-3)
+    // MARK: - New imports and stem order
 
     func testImportAddsNewTracksWithTheirOwnStems() async throws {
         let container = try ModelContainer(for: TrackModel.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -97,19 +97,14 @@ final class SuiteHardeningTests: XCTestCase {
         let archive = directory.appending(path: "stems.zip")
         try AudioExporter.archive(sources: stems.map { .init(url: $0) }, title: "Order", format: .wav, to: archive) { _ in }
         let folder = directory.appending(path: "extracted")
-        let unzip = Process()
-        unzip.executableURL = URL(filePath: "/usr/bin/unzip")
-        unzip.arguments = ["-q", archive.path, "-d", folder.path]
-        try unzip.run()
-        unzip.waitUntilExit()
-        XCTAssertEqual(unzip.terminationStatus, 0)
+        try Hardening.extract(archive, to: folder)
         for (name, frequency) in zip(DemucsEngine.stemNames, Hardening.stemFrequencies) {
             XCTAssertEqual(try Hardening.dominantFrequency(of: folder.appending(path: "Order_\(name).wav")), frequency,
                            "Order_\(name).wav holds another stem's audio")
         }
     }
 
-    // MARK: - Tag metadata (tests-6)
+    // MARK: - Tag metadata
 
     private func taggedTrack(_ name: String, title: String, tags: Hardening.Tags) throws -> TrackModel {
         let source = directory.appending(path: "\(name).wav")
@@ -144,6 +139,7 @@ final class SuiteHardeningTests: XCTestCase {
         XCTAssertEqual(engine.trackTitle, "")
         XCTAssertEqual(engine.trackArtist, "Isolate")
         XCTAssertEqual(engine.trackBPM, "BPM UNKNOWN")
+        XCTAssertEqual(engine.trackMusicalKey, "KEY UNKNOWN")
         XCTAssertNil(engine.albumArt)
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo, "An empty player must not publish Now Playing")
 
@@ -172,7 +168,7 @@ final class SuiteHardeningTests: XCTestCase {
         engine.unloadTrack()
     }
 
-    // MARK: - Rendered EQ (tests-7)
+    // MARK: - Rendered EQ
 
     private func renderedGain(frequency: Double, eq: AudioExporter.EQ = .init(),
                               masterEQ: AudioExporter.EQ = .init()) throws -> Double {
@@ -215,7 +211,7 @@ final class SuiteHardeningTests: XCTestCase {
         XCTAssertLessThan(error, 2e-7, "A flat EQ must be bypassed, not rendered")
     }
 
-    // MARK: - Stem recovery (tests-11)
+    // MARK: - Stem recovery
 
     func testMissingStemsAreRebuiltFromTheSourceAndSaved() async throws {
         let source = directory.appending(path: "Recovered.wav")
@@ -255,7 +251,7 @@ final class SuiteHardeningTests: XCTestCase {
         withExtendedLifetime(container) {}
     }
 
-    // MARK: - Output device changes (tests-14)
+    // MARK: - Output device changes
 
     func testDeviceChangeResumesPlaybackWhereItWas() async throws {
         let stems = try Hardening.distinctStems(in: directory.appending(path: "device"), seconds: 2)
@@ -294,7 +290,7 @@ final class SuiteHardeningTests: XCTestCase {
         XCTAssertNil(engine.errorMessage)
     }
 
-    // MARK: - Teardown (tests-19)
+    // MARK: - Teardown
 
     func testTeardownStopsTheEngineAndRemovesMeterTaps() async throws {
         let stems = try Hardening.distinctStems(in: directory.appending(path: "teardown"), seconds: 2)
@@ -320,7 +316,6 @@ final class SuiteHardeningTests: XCTestCase {
     }
 
     func testManyManagersCanBeCreatedAndDestroyed() async throws {
-        // The macOS 15 CI crash appeared while managers were torn down; repeat it with and without audio.
         let stems = try Hardening.distinctStems(in: directory.appending(path: "stress"), seconds: 1)
         let track = Hardening.track(title: "Stress", original: directory.appending(path: "stress/original.wav"), stems: stems)
         for round in 0..<24 {

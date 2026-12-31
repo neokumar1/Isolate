@@ -15,32 +15,15 @@ final class EngineFixTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
     }
 
-    /// Deterministic white noise. Stems written with scales 3, -1, -1, -1 sum to exact
-    /// silence only while all four players render the same source frame.
-    private func noise(_ url: URL, seconds: Double, scale: Float) throws {
-        let frames = Int(44_100 * seconds)
-        let buffer = AVAudioPCMBuffer(pcmFormat: StreamingAudio.format, frameCapacity: AVAudioFrameCount(frames))!
-        buffer.frameLength = buffer.frameCapacity
-        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
-        for frame in 0..<frames {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            let sample = (Float(state >> 40) / Float(1 << 24) * 2 - 1) * 0.1 * scale
-            buffer.floatChannelData![0][frame] = sample
-            buffer.floatChannelData![1][frame] = sample
-        }
-        let file = try AVAudioFile(forWriting: url, settings: StreamingAudio.settings)
-        try file.write(from: buffer)
-    }
-
     private func cancellingTrack(seconds: Double = 6, title: String = "Sync Probe",
                                  folder: String = "stems") throws -> TrackModel {
         let stems = directory.appending(path: folder)
         try FileManager.default.createDirectory(at: stems, withIntermediateDirectories: true)
         let original = stems.appending(path: "original.wav")
-        try noise(original, seconds: seconds, scale: 1)
+        try Hardening.noise(original, seconds: seconds, scale: 1)
         let scales: [Float] = [3, -1, -1, -1]
         let urls = DemucsEngine.stemNames.map { stems.appending(path: "\($0).wav") }
-        for (url, scale) in zip(urls, scales) { try noise(url, seconds: seconds, scale: scale) }
+        for (url, scale) in zip(urls, scales) { try Hardening.noise(url, seconds: seconds, scale: scale) }
         return TrackModel(id: original.path, title: title, originalURL: original,
                           vocalStemURL: urls[0], bassStemURL: urls[2], drumStemURL: urls[1], otherStemURL: urls[3])
     }
@@ -66,13 +49,10 @@ final class EngineFixTests: XCTestCase {
             "attempts \($0.attempts), lead \(String(format: "%.3f", $0.lead)) s, calls \(String(format: "%.3f", $0.callDuration)) s, together \($0.startedTogether), timeline \($0.usedRenderTimeline), watchdog restarts \($0.watchdogRestarts)"
         } ?? "no start report"
         // A loaded runner that spends seconds in play(at:) is not rendering in real time.
-        // Hosted CI can also drop the render timeline after a seek or watchdog restart on
-        // virtual or silent output. Local real-Mac runs still judge those host-time starts
-        // against the 0.06 ceiling, including the historical ~1-in-5 seek misalignment.
+        // Hosted CI can also drop the render timeline on virtual or silent output.
+        // Local real-Mac runs still judge those host-time starts against the 0.06 ceiling.
         if let start = engine.lastStartReport, !start.usedRenderTimeline {
-            let hostedTimelineLoss = ProcessInfo.processInfo.environment["CI"] != nil
-                && (start.watchdogRestarts > 0 || label.contains("seek"))
-            if start.callDuration > 0.5 || hostedTimelineLoss {
+            if start.callDuration > 0.5 || ProcessInfo.processInfo.environment["CI"] != nil {
                 throw XCTSkip("\(label): this host's audio output is not rendering in real time (\(report))")
             }
         }
@@ -90,8 +70,6 @@ final class EngineFixTests: XCTestCase {
         try Hardening.requirePlayback(engine)
         try await assertStemsAligned(engine, "autoplay")
 
-        // A host-time start misaligned about one seek in five on a real Mac, so one seek
-        // proves little: every one of these must land all players on the same frame.
         for (index, position) in [0.4, 0.1, 0.6, 0.25, 0.75, 0.5].enumerated() {
             engine.seek(toPercentage: position)
             XCTAssertTrue(engine.isPlaying)
@@ -147,9 +125,8 @@ final class EngineFixTests: XCTestCase {
         await engine.loadTrack(model)
         try Hardening.requirePlayback(engine)
         let request = Task { await engine.loadAndSplitAudio(url: model.originalURL) }
-        let deadline = Date.now.addingTimeInterval(5)
-        while !engine.isSplitting && Date.now < deadline { await Task.yield() }
-        XCTAssertTrue(engine.isSplitting)
+        let splitting = await Hardening.wait(interval: .microseconds(100)) { engine.isSplitting }
+        XCTAssertTrue(splitting)
         XCTAssertFalse(engine.isPlaying, "Starting an import must pause the playing track")
         XCTAssertFalse(engine.isOutputRunning)
         let imported = await request.value

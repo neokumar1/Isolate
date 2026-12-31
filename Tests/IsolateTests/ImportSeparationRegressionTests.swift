@@ -19,15 +19,11 @@ final class ImportSeparationRegressionTests: XCTestCase {
 
     private func audio(frames: Int = 8192, rightGain: Float = 0.5, amplitude: Float = 0.5) throws -> URL {
         let url = directory.appending(path: "source.wav")
-        let buffer = AVAudioPCMBuffer(pcmFormat: StreamingAudio.format, frameCapacity: AVAudioFrameCount(frames))!
-        buffer.frameLength = buffer.frameCapacity
-        for frame in 0..<frames {
-            let sample = amplitude * sin(Float(frame) * 2 * .pi / 64)
-            buffer.floatChannelData![0][frame] = sample
-            buffer.floatChannelData![1][frame] = sample * rightGain
-        }
-        let file = try AVAudioFile(forWriting: url, settings: StreamingAudio.settings)
-        try file.write(from: buffer)
+        try Hardening.write(url, frames: frames, left: { (frame: Int) -> Float in
+            amplitude * sin(Float(frame) * 2 * .pi / 64)
+        }, right: { (frame: Int) -> Float in
+            amplitude * sin(Float(frame) * 2 * .pi / 64) * rightGain
+        })
         return url
     }
 
@@ -64,11 +60,8 @@ final class ImportSeparationRegressionTests: XCTestCase {
         for url in stems {
             let file = try AVAudioFile(forReading: url)
             XCTAssertEqual(file.length, 8192)
-            let buffer = AVAudioPCMBuffer(pcmFormat: StreamingAudio.format, frameCapacity: 8192)!
-            try file.read(into: buffer)
             for channel in 0..<2 {
-                for frame in 0..<Int(buffer.frameLength) {
-                    let sample = buffer.floatChannelData![channel][frame]
+                for sample in try Hardening.samples(url, channel: channel) {
                     XCTAssertTrue(sample.isFinite)
                     peak = max(peak, abs(sample))
                 }

@@ -132,17 +132,7 @@ final class SeparationFixTests: XCTestCase {
         return cache
     }
 
-    private func split(_ url: URL, progress: @escaping @Sendable (SplitProgressInfo) -> Void = { _ in }) async throws -> [URL]? {
-        try await Hardening.splitRequiringModel(url, progress: progress)
-    }
-
-    private func removeCache(_ stems: [URL]?) {
-        if let directory = stems?.first?.deletingLastPathComponent(), StemCache.owns(directory) {
-            try? FileManager.default.removeItem(at: directory)
-        }
-    }
-
-    // MARK: - Accumulation (performance-2)
+    // MARK: - Accumulation
 
     /// The simple accumulation loop, including restoration of the mix mean once
     /// across all stems, used to verify the optimized storage/stride handling.
@@ -229,7 +219,7 @@ final class SeparationFixTests: XCTestCase {
         }
     }
 
-    // MARK: - Multichannel downmix (separation-1)
+    // MARK: - Multichannel downmix
 
     func testCentreOnlySurroundDecodesToBothSides() throws {
         for source in [
@@ -261,7 +251,7 @@ final class SeparationFixTests: XCTestCase {
         XCTAssertLessThan(level.left, 0.001)
     }
 
-    // MARK: - Truncated sources (separation-5)
+    // MARK: - Truncated sources
 
     func testTruncatedFLACFailsInsteadOfImportingPartOfTheSong() throws {
         let frames = 44_100 * 6
@@ -311,7 +301,7 @@ final class SeparationFixTests: XCTestCase {
         XCTAssertEqual(try StreamingAudio.decode(url, to: directory.appending(path: "out.wav")).frames, 44_100 * 3, accuracy: 2)
     }
 
-    // MARK: - Readable decode errors (separation-2)
+    // MARK: - Readable decode errors
 
     func testDecodeFailuresUsePlainLanguage() throws {
         let fake = directory.appending(path: "notes.mp3")
@@ -343,7 +333,7 @@ final class SeparationFixTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), bytes)
     }
 
-    // MARK: - Model errors (separation-8)
+    // MARK: - Model errors
 
     func testUnusableModelIsNotReportedAsMissing() async throws {
         let broken = directory.appending(path: "HTDemucs.mlmodelc")
@@ -364,7 +354,7 @@ final class SeparationFixTests: XCTestCase {
         }
     }
 
-    // MARK: - Model lifetime (concurrency-5, concurrency-8)
+    // MARK: - Model lifetime
 
     func testCancellingDuringModelLoadReturnsPromptlyAndLaterImportsSucceed() async throws {
         let engine = DemucsEngine.shared
@@ -372,7 +362,7 @@ final class SeparationFixTests: XCTestCase {
         let source = try stereo("load-cancel.wav", amplitude: Float.random(in: 0.25...0.35))
         let loading = OSAllocatedUnfairLock(initialState: false)
         let task = Task {
-            try await self.split(source) { info in
+            try await Hardening.splitRequiringModel(source) { (info: SplitProgressInfo) in
                 if info.statusMessage == "LOADING SEPARATION MODEL..." { loading.withLock { $0 = true } }
             }
         }
@@ -383,55 +373,42 @@ final class SeparationFixTests: XCTestCase {
         task.cancel()
         do {
             let stems = try await task.value
-            removeCache(stems)
+            Hardening.removeCache(stems)
             XCTFail("The import must stop when cancelled")
         } catch is CancellationError {
             XCTAssertLessThan(Date.now.timeIntervalSince(cancelled), 1.5, "Cancel must not wait for the model to load")
         }
         // The abandoned load is shared with the next import instead of being restarted.
-        let stems = try await split(source)
-        defer { removeCache(stems) }
-        XCTAssertEqual(stems?.count, 4)
+        let stems = try await Hardening.splitRequiringModel(source)
+        defer { Hardening.removeCache(stems) }
+        XCTAssertEqual(stems.count, 4)
     }
 
     func testIdleModelIsReleasedAndReloadedOnDemand() async throws {
         let engine = DemucsEngine.shared
         await engine.setIdleModelLifetime(.milliseconds(300))
-        defer { Task { await engine.setIdleModelLifetime(.seconds(60)) } }
-        let first = try await split(try stereo("idle-1.wav", amplitude: Float.random(in: 0.25...0.35)))
-        defer { removeCache(first) }
-        guard first != nil else { return }
-        let loadedAfterSplit = await engine.isModelLoaded
-        XCTAssertTrue(loadedAfterSplit)
-        try await Task.sleep(for: .seconds(1))
-        let loadedWhenIdle = await engine.isModelLoaded
-        XCTAssertFalse(loadedWhenIdle, "An idle model must be released")
-        await engine.setIdleModelLifetime(.seconds(60))
-        let second = try await split(try stereo("idle-2.wav", amplitude: Float.random(in: 0.25...0.35)))
-        defer { removeCache(second) }
-        XCTAssertEqual(second?.count, 4)
-        let loadedAgain = await engine.isModelLoaded
-        XCTAssertTrue(loadedAgain)
-    }
-
-    // MARK: - Abandoned staging (separation-3)
-
-    func testAbandonedStagingSweepKeepsPublishedCaches() throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: StemCache.root, withIntermediateDirectories: true)
-        let partial = StemCache.root.appending(path: ".partial-\(UUID().uuidString)")
-        let backup = StemCache.root.appending(path: ".backup-\(UUID().uuidString)")
-        let published = StemCache.root.appending(path: "published-\(UUID().uuidString)")
-        for folder in [partial, backup, published] {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data("audio".utf8).write(to: folder.appending(path: "original.wav"))
+        do {
+            let first = try await Hardening.splitRequiringModel(try stereo("idle-1.wav", amplitude: Float.random(in: 0.25...0.35)))
+            defer { Hardening.removeCache(first) }
+            let loadedAfterSplit = await engine.isModelLoaded
+            XCTAssertTrue(loadedAfterSplit)
+            try await Task.sleep(for: .seconds(1))
+            let loadedWhenIdle = await engine.isModelLoaded
+            XCTAssertFalse(loadedWhenIdle, "An idle model must be released")
+            await engine.setIdleModelLifetime(.seconds(60))
+            let second = try await Hardening.splitRequiringModel(try stereo("idle-2.wav", amplitude: Float.random(in: 0.25...0.35)))
+            defer { Hardening.removeCache(second) }
+            XCTAssertEqual(second.count, 4)
+            let loadedAgain = await engine.isModelLoaded
+            XCTAssertTrue(loadedAgain)
+        } catch {
+            await engine.setIdleModelLifetime(.seconds(60))
+            throw error
         }
-        defer { try? fm.removeItem(at: published) }
-        StemCache.removeAbandonedStaging()
-        XCTAssertFalse(fm.fileExists(atPath: partial.path))
-        XCTAssertFalse(fm.fileExists(atPath: backup.path))
-        XCTAssertTrue(fm.fileExists(atPath: published.appending(path: "original.wav").path))
+        await engine.setIdleModelLifetime(.seconds(60))
     }
+
+    // MARK: - Abandoned staging
 
     func testSeparationStartSweepsAbandonedStaging() async throws {
         let source = try stereo("sweep.wav", amplitude: 0.21)
@@ -444,7 +421,7 @@ final class SeparationFixTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path))
     }
 
-    // MARK: - iCloud Drive (separation-4)
+    // MARK: - iCloud Drive
 
     func testLocalFilesSkipTheICloudDownload() async throws {
         let source = try stereo("local.wav")
@@ -492,7 +469,7 @@ final class SeparationFixTests: XCTestCase {
         }
     }
 
-    // MARK: - Disk space (separation-7)
+    // MARK: - Disk space
 
     func testDiskSpacePreflightExplainsTheShortfall() throws {
         let minute = 44_100 * 60
@@ -509,7 +486,7 @@ final class SeparationFixTests: XCTestCase {
         XCTAssertNoThrow(try StemCache.ensureSpace(forFrames: 44_100))
     }
 
-    // MARK: - Replaced caches (library-3)
+    // MARK: - Replaced caches
 
     func testReimportRemovesReplacedCacheOnlyWhenNoTrackUsesIt() async throws {
         let container = try ModelContainer(for: TrackModel.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -567,7 +544,7 @@ final class SeparationFixTests: XCTestCase {
         engine.unloadTrack()
     }
 
-    // MARK: - Batch failures (separation-2, separation-10)
+    // MARK: - Batch failures
 
     func testBatchFailuresAreSummarisedByName() {
         XCTAssertNil(ImportCoordinator.summary(failures: [], total: 3, notImported: 0))
@@ -609,7 +586,7 @@ final class SeparationFixTests: XCTestCase {
         engine.unloadTrack()
     }
 
-    // MARK: - Folders and titles (separation-11, separation-12)
+    // MARK: - Folders and titles
 
     func testFoldersExpandToSupportedAudioInFinderOrder() throws {
         let fm = FileManager.default

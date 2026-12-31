@@ -79,8 +79,6 @@ final class FinalLibraryTests: XCTestCase {
         { _ in throw CocoaError(.fileWriteOutOfSpace) }
     }
 
-    // MARK: - library-2: search matches artist and album folders, not the shared path
-
     func testSearchMatchesArtistFoldersButNotThePathEveryTrackShares() {
         let library = [track("Music/Kanye West/Graduation/01 Good Morning.mp3", title: "Good Morning"),
                        track("Music/Kanye West/Greatest Hits/01 Intro.mp3", title: "Kanye Intro"),
@@ -98,9 +96,25 @@ final class FinalLibraryTests: XCTestCase {
         let single = [track("Music/Kanye West/Graduation/01 Good Morning.mp3", title: "Good Morning")]
         XCTAssertEqual(single.matchingLibrarySearch("graduation").map(\.title), ["Good Morning"],
                        "A track's own folder stays searchable even when it is the shared one")
+
+        let titled = [track("Music/Pop/01 Bass Down Low.wav", title: "Bass Down Low"),
+                      track("Music/Pop/02 The Other Side.wav", title: "The Other Side"),
+                      track("Music/Pop/03 Drummer Boy.wav", title: "Drummer Boy"),
+                      track("Music/Pop/04 All of the Lights.wav", title: "All of the Lights"),
+                      track("Music/Kanye/05 Runaway.wav", title: "Runaway")]
+        func titledHits(_ query: String) -> [String] { titled.matchingLibrarySearch(query).map(\.title) }
+        XCTAssertEqual(titledHits("bass"), ["Bass Down Low"])
+        XCTAssertEqual(titledHits("drum"), ["Drummer Boy"])
+        XCTAssertEqual(titledHits("the other"), ["The Other Side"])
+        XCTAssertEqual(titledHits("all"), ["All of the Lights"])
+        XCTAssertEqual(titledHits("stems"), [])
+        XCTAssertEqual(titledHits("vocals"), [])
+        XCTAssertEqual(titledHits("kanye"), ["Runaway"], "The folder shown as the group header is searchable")
+        XCTAssertEqual(titledHits("lights of"), ["All of the Lights"])
+        XCTAssertEqual(titledHits("  "), titled.map(\.title))
     }
 
-    // MARK: - library-1: recovery never hides or strands the only copy of the library
+    // MARK: - Library recovery
 
     func testLibraryThatFailsToOpenButIsNotDamagedStaysInPlace() throws {
         let store = directory.appending(path: "Isolate/Library.store")
@@ -200,7 +214,7 @@ final class FinalLibraryTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: LibraryStore.recoveryBackupKey))
     }
 
-    // MARK: - library-5: a partial move aside is rolled back
+    // MARK: - Partial move aside
 
     func testPartialMoveAsideLeavesTheStoreWithItsSidecars() throws {
         let store = directory.appending(path: "Isolate/Library.store")
@@ -220,7 +234,7 @@ final class FinalLibraryTests: XCTestCase {
                        "No half-filled backup folder is left behind")
     }
 
-    // MARK: - library-4: the legacy import is retried after a failure
+    // MARK: - Legacy import retry
 
     func testLegacyImportRetriesAFailedCopyAndReportsIt() throws {
         let legacy = directory.appending(path: "Shared/default.store")
@@ -266,7 +280,7 @@ final class FinalLibraryTests: XCTestCase {
                                                               defaults: defaults, scratchDirectory: scratch))
     }
 
-    // MARK: - shell-1, export-2: a quit that waits for cleanup is always answered
+    // MARK: - Quit replies
 
     func testQuitReplyArrivesEvenInsideAMainQueueJob() {
         final class State { var done = false; var replies = 0 }
@@ -304,7 +318,7 @@ final class FinalLibraryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.2)
     }
 
-    // MARK: - shell-3, shell-4: the Move to Applications card
+    // MARK: - Move to Applications card
 
     func testReplacementPromptCallsOutANewerInstalledCopy() {
         let downgrade = AppMoveHelper.replacementPrompt(installed: "1.10.0", running: "1.9.2")
@@ -331,7 +345,7 @@ final class FinalLibraryTests: XCTestCase {
         XCTAssertNil(helper.moveErrorMessage)
     }
 
-    // MARK: - shell-6: notification title
+    // MARK: - Notification title
 
     func testBatchNotificationTitleIsSingularForOneTrack() {
         XCTAssertEqual(MenuBarManager.batchCompletionTitle(count: 1), "Stems Ready")

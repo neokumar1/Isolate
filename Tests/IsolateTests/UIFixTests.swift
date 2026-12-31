@@ -21,15 +21,7 @@ final class UIFixTests: XCTestCase {
 
     private func audio(_ name: String, seconds: Double = 0.5) throws -> URL {
         let url = directory.appending(path: name)
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 2, interleaved: false)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(44_100 * seconds))!
-        buffer.frameLength = buffer.frameCapacity
-        for channel in 0..<2 {
-            for frame in 0..<Int(buffer.frameLength) {
-                buffer.floatChannelData![channel][frame] = 0.2 * sin(Float(frame) * 2 * .pi * 440 / 44_100)
-            }
-        }
-        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        try Hardening.tone(url, frequency: 440, seconds: seconds)
         return url
     }
 
@@ -97,7 +89,7 @@ final class UIFixTests: XCTestCase {
         var binding: Binding<Value> { Binding(get: { self.value }, set: { self.value = $0 }) }
     }
 
-    // MARK: - ui-14: pan readout
+    // MARK: - Pan readout
 
     func testPanReadoutRoundsAndKeyboardStepsStayOnGrid() {
         var pan: Float = 1
@@ -118,7 +110,7 @@ final class UIFixTests: XCTestCase {
         XCTAssertEqual(PanKnobView.stepped(-1, direction: -1), -1)
     }
 
-    // MARK: - ui-15: EQ detent haptic
+    // MARK: - EQ detent haptic
 
     func testEQDetentHapticPlaysOnlyWhenEnteringFlat() {
         XCTAssertEqual(RotaryEQKnobView.detent(0.1, from: 3).gain, 0)
@@ -130,7 +122,7 @@ final class UIFixTests: XCTestCase {
         XCTAssertFalse(RotaryEQKnobView.detent(2.5, from: 0).entersDetent)
     }
 
-    // MARK: - ui-13 and audio-engine-7: transport without a track, clearing loops
+    // MARK: - Transport without a track, clearing loops
 
     func testSeekAndLoopActionsDoNothingWithoutALoadedTrack() {
         let engine = AudioEngineManager()
@@ -166,7 +158,7 @@ final class UIFixTests: XCTestCase {
         engine.unloadTrack()
     }
 
-    // MARK: - ui-6: global EQ bypass indicator
+    // MARK: - Global EQ bypass indicator
 
     func testGlobalEQBypassIsShownOnEveryChannelStrip() {
         XCTAssertEqual(StemEQChannelStripView.headerLabel(isBypassed: false, isGloballyBypassed: false), "3-BAND EQ")
@@ -175,7 +167,7 @@ final class UIFixTests: XCTestCase {
         XCTAssertEqual(StemEQChannelStripView.headerLabel(isBypassed: true, isGloballyBypassed: true), "ALL EQ OFF")
     }
 
-    // MARK: - ui-1 and ui-9: header, HUD and transport fit
+    // MARK: - Header, HUD and transport fit
 
     func testStudioHUDTabsFitWithoutTruncationAtDefaultAndNarrowWidths() throws {
         try requireBundledFont()
@@ -291,7 +283,7 @@ final class UIFixTests: XCTestCase {
         engine.unloadTrack()
     }
 
-    // MARK: - ui-10: Escape closes the shortcut cheat sheet
+    // MARK: - Escape closes the shortcut cheat sheet
 
     func testEscapeClosesShortcutCheatSheet() {
         let closed = Box(false)
@@ -300,7 +292,7 @@ final class UIFixTests: XCTestCase {
         XCTAssertTrue(closed.value, "The card says ESC / CLOSE, so Escape must close it")
     }
 
-    // MARK: - design-a11y-18: Reduce Motion
+    // MARK: - Reduce Motion
 
     func testMarqueeTruncatesInsteadOfScrollingUnderReduceMotion() {
         XCTAssertTrue(MarqueeText.scrolls(overflow: 80, containerWidth: 200, reduceMotion: false))
@@ -309,7 +301,7 @@ final class UIFixTests: XCTestCase {
         XCTAssertFalse(MarqueeText.scrolls(overflow: 5, containerWidth: 200, reduceMotion: false))
     }
 
-    // MARK: - ui-5: double-click resets
+    // MARK: - Double-click resets
 
     func testDoubleClickResetsPanBarToCenter() throws {
         try requireSyntheticClicks()
@@ -340,7 +332,7 @@ final class UIFixTests: XCTestCase {
         XCTAssertEqual(engine.getStemEQ(0).low, 0, accuracy: 1e-4, "Double-clicking a HUD EQ node must reset its gain")
     }
 
-    // MARK: - design-a11y-3/-5/-6: theme tokens only
+    // MARK: - Theme tokens only
 
     func testPlayerAndSettingsViewsUseThemeColorTokens() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
