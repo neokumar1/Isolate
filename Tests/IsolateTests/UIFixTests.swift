@@ -278,6 +278,8 @@ final class UIFixTests: XCTestCase {
         let engine = try await loadedEngine()
         pressKeys([("¬", "l", 37, [.option])], in: engine)
         XCTAssertFalse(engine.isLooping, "⌥L must not also toggle the loop")
+        // Pause so the live autoplay timer does not overwrite the synthetic progress during pressKeys's 0.3 s run-loop pump.
+        if engine.isPlaying { engine.togglePlayback() }
         engine.playbackProgress = 0.2
         pressKeys([("[", "[", 33, [])], in: engine)
         XCTAssertTrue(engine.isLooping, "[ sets the loop start and turns looping on")
