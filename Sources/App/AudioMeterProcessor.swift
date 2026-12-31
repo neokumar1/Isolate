@@ -18,13 +18,16 @@ final class AudioMeterProcessor: @unchecked Sendable {
     private var publishedWaveform: [Float]
     private var lastUpdate: TimeInterval = 0
     private let bandCount: Int
+    /// Only the master tap publishes the 30-bin waveform; stem meters read spectrum and peak.
+    private let publishesWaveform: Bool
 
     init(bandCount: Int) {
         self.bandCount = bandCount
+        publishesWaveform = bandCount == 32
         smoothed = Array(repeating: 0, count: bandCount)
         publishedSpectrum = Array(repeating: 0, count: bandCount)
-        waveform = Array(repeating: 0.05, count: 30)
-        publishedWaveform = Array(repeating: 0.05, count: 30)
+        waveform = publishesWaveform ? Array(repeating: 0.05, count: 30) : []
+        publishedWaveform = waveform
     }
 
     func process(_ buffer: AVAudioPCMBuffer) -> Reading? {
@@ -59,14 +62,16 @@ final class AudioMeterProcessor: @unchecked Sendable {
             let smoothing: Float = target > smoothed[band] ? 0.88 : 0.28
             smoothed[band] += (target - smoothed[band]) * smoothing
         }
-        for index in waveform.indices { waveform[index] = 0.05 }
-        let blockSize = Int(buffer.frameLength) / waveform.count
-        if blockSize > 0 {
-            for index in waveform.indices {
-                for channel in 0..<Int(buffer.format.channelCount) {
-                    var rms: Float = 0
-                    vDSP_rmsqv(channels[channel] + index * blockSize, 1, &rms, vDSP_Length(blockSize))
-                    if rms.isFinite { waveform[index] = min(1, max(waveform[index], rms * 5)) }
+        if publishesWaveform {
+            for index in waveform.indices { waveform[index] = 0.05 }
+            let blockSize = Int(buffer.frameLength) / waveform.count
+            if blockSize > 0 {
+                for index in waveform.indices {
+                    for channel in 0..<Int(buffer.format.channelCount) {
+                        var rms: Float = 0
+                        vDSP_rmsqv(channels[channel] + index * blockSize, 1, &rms, vDSP_Length(blockSize))
+                        if rms.isFinite { waveform[index] = min(1, max(waveform[index], rms * 5)) }
+                    }
                 }
             }
         }
@@ -77,7 +82,7 @@ final class AudioMeterProcessor: @unchecked Sendable {
             peak = max(peak, channelPeak)
         }
         copy(smoothed, into: &publishedSpectrum)
-        copy(waveform, into: &publishedWaveform)
+        if publishesWaveform { copy(waveform, into: &publishedWaveform) }
         return Reading(spectrum: publishedSpectrum, waveform: publishedWaveform, peak: peak)
     }
 

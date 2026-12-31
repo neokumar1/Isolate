@@ -116,10 +116,18 @@ final class ProductionRegressionTests: XCTestCase {
 
     func testShortAndEmptyFFTInputIsZeroPadded() {
         let fft = FFTAnalyzer()
-        var short: [Float] = [1, 0, 0]
-        XCTAssertTrue(fft.computeFFT(buffer: &short).allSatisfy(\.isFinite))
-        var empty: [Float] = []
-        XCTAssertEqual(fft.computeFFT(buffer: &empty), Array(repeating: 0, count: 512))
+        let short: [Float] = [1, 0, 0]
+        var shortMagnitudes: [Float] = [Float](repeating: 0, count: fft.halfSize)
+        short.withUnsafeBufferPointer { samples in
+            fft.computeFFT(buffer: samples.baseAddress!, frameCount: samples.count, outMagnitudes: &shortMagnitudes)
+        }
+        XCTAssertTrue(shortMagnitudes.allSatisfy(\.isFinite))
+        var emptyMagnitudes: [Float] = [Float](repeating: 1, count: fft.halfSize)
+        var unused: Float = 0
+        withUnsafePointer(to: &unused) { pointer in
+            fft.computeFFT(buffer: pointer, frameCount: 0, outMagnitudes: &emptyMagnitudes)
+        }
+        XCTAssertEqual(emptyMagnitudes, Array(repeating: 0, count: 512))
     }
 
     func testMetersIncludeAudioPannedFullyRight() throws {

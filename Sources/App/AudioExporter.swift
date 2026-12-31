@@ -70,7 +70,6 @@ enum AudioExporter {
     /// The peak limiter's look-ahead delay in frames. `AVAudioNode.latency` reads 0 on
     /// macOS 15 before rendering starts, so measure it once with an impulse instead.
     private static let measuredPeakLimiterDelay: AVAudioFramePosition? = measurePeakLimiterDelay()
-    static var peakLimiterDelay: AVAudioFramePosition { measuredPeakLimiterDelay ?? 0 }
 
     static func requiredPeakLimiterDelay() throws -> AVAudioFramePosition {
         if let delay = measuredPeakLimiterDelay { return delay }
@@ -228,7 +227,6 @@ enum AudioExporter {
         // Render in Float32 first, then lower all four by one gain so their balance and sum are kept.
         var rendered: [URL] = []
         var peak: Float = 0
-        // Rendering fills 0-40% and encoding 40-80%; the archive step reports 80%.
         for (index, source) in sources.enumerated() {
             let url = directory.appending(path: "render-\(index).wav")
             peak = max(peak, try renderMeasured(sources: [source], to: url, settings: StreamingAudio.settings,
@@ -254,7 +252,6 @@ enum AudioExporter {
         // Store entries: PCM and FLAC barely deflate, and compressing them was the slowest export step.
         process.arguments = ["-q", "-0", archive.path, "--"] + names
         try process.run()
-        // Poll so a cancelled export also stops zip.
         while process.isRunning {
             if Task.isCancelled { process.terminate() }
             Thread.sleep(forTimeInterval: 0.05)
@@ -262,7 +259,6 @@ enum AudioExporter {
         process.waitUntilExit()
         try Task.checkCancellation()
         guard process.terminationStatus == 0 else { throw DemucsError.conversionFailed("Could not create the stem archive.") }
-        // Best effort: an unflagged name still extracts correctly on macOS.
         try? markUTF8Names(in: archive)
         try Task.checkCancellation()
         try publish(archive, to: destination)
@@ -392,7 +388,6 @@ enum AudioExporter {
             ?? folder.appending(path: ".isolate-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: replacement ?? staging) }
         try fm.copyItem(at: source, to: staging)
-        // The copy is the slow step on another volume; a cancel during it keeps the destination.
         try Task.checkCancellation()
         if fm.fileExists(atPath: destination.path) {
             _ = try fm.replaceItemAt(destination, withItemAt: staging)

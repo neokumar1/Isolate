@@ -153,7 +153,8 @@ final class EngineFixTests: XCTestCase {
         XCTAssertFalse(engine.isPlaying, "Starting an import must pause the playing track")
         XCTAssertFalse(engine.isOutputRunning)
         let imported = await request.value
-        XCTAssertEqual(imported?.title, "original")
+        XCTAssertEqual(imported?.id, model.originalURL.path)
+        XCTAssertEqual(engine.trackTitle, "original")
         engine.unloadTrack()
     }
 

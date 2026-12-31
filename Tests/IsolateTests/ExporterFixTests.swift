@@ -361,12 +361,12 @@ final class ExporterFixTests: XCTestCase {
         }
     }
 
-    func testPeakLimiterDelayIsMeasuredRatherThanReported() {
+    func testPeakLimiterDelayIsMeasuredRatherThanReported() throws {
         // macOS 15 reports no latency before rendering, which shifted limited mixes by 88 frames.
         let measured = AudioExporter.measurePeakLimiterDelay()
         XCTAssertNotNil(measured, "The limiter probe must render")
         XCTAssertGreaterThan(measured ?? 0, 0, "Apple's peak limiter always looks ahead")
         XCTAssertLessThan(measured ?? 4096, 4096)
-        XCTAssertEqual(AudioExporter.peakLimiterDelay, measured)
+        XCTAssertEqual(try AudioExporter.requiredPeakLimiterDelay(), measured)
     }
 }
