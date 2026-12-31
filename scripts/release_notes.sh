@@ -25,7 +25,7 @@ Isolate splits songs into vocals, drums, bass and other on your Mac, then lets y
 - Isolate-${TAG}-macOS.zip: the same app in a ZIP.
 - SHA256SUMS.txt: checksums for both files.
 
-The download is about 160 MB. The installed app uses about 313 MB; separated songs use about 106 MB of disk per minute of audio. After installation, drag an MP3, WAV, FLAC, M4A, AAC, AIFF or CAF file or folder onto the app window, or press Command-O. DRM-protected downloads are not supported.
+The download is about 160 MB. The installed app uses about 313 MB; separated songs use about 106 MB of disk per minute of audio. After installation, drag an MP3, WAV, FLAC, M4A, AAC, AIFF, AIF, AIFC or CAF file or folder onto the app window, or press Command-O. DRM-protected downloads are not supported.
 
 ## First launch
 

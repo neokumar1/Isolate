@@ -20,7 +20,6 @@ cask "isolate" do
   # The library lives in Application Support/Isolate. Never add the shared
   # ~/Library/Application Support/default.store, which other apps also use.
   zap trash: [
-    "~/Library/Application Scripts/com.isolate.Isolate",
     "~/Library/Application Support/Isolate",
     "~/Library/Caches/com.isolate.Isolate",
     "~/Library/Preferences/com.isolate.Isolate.plist",

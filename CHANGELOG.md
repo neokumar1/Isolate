@@ -2,6 +2,14 @@
 
 User-visible changes to Isolate, newest first. Release downloads are on [GitHub Releases](https://github.com/neokumar1/Isolate/releases).
 
+## [Unreleased]
+
+- Cancelling a batch import now stops the remaining files, including the gap between songs, and quitting during a batch asks first.
+- Playback position stays at the seek or loop point while a scheduled start is pending, instead of jumping to 0:00.
+- Player UI bugs are fixed, and mixer redraws stay in the mixer: artwork transitions reset per track, keyboard seek keeps play/pause, compact stem meters fit their frames, and meters draw in one Canvas pass.
+- Metering and the playback timer do less work per update: taps reuse buffers, meter snapshots drain on the main queue, and the clock text updates only when it changes.
+- Separation is faster: decode, normalization, overlap accumulation and hop writes use Accelerate when the tensor layout allows it. After the idle model release, reload tries the last passing compute path first and still self-tests. Files that open but yield no audio fail before the model loads.
+
 ## [1.3.2]
 
 - The app icon now follows the macOS icon appearance. In Light appearance, the cover uses the same warm off-white as the former outer stems, those stems use the former charcoal cover color, and the two middle stems stay red. Dark appearance keeps the original charcoal cover and white outer stems. The layered shape, spacing, depth, and tinted rendition remain the same.
