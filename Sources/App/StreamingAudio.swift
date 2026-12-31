@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import Accelerate
 import Network
 import os
 
@@ -31,28 +32,16 @@ enum StreamingAudio {
         let info = try sourceInfo(reference)
         // A stereo client format keeps only the first two channels of wider
         // sources, so decode every channel and downmix by speaker position.
-        var clientFormat = format
+        let clientFormat = try decodingFormat(of: reference, channels: info.format.mChannelsPerFrame)
         var downmix: AVAudioConverter?
         if info.format.mChannelsPerFrame > 2 {
-            let layout = try channelLayout(of: reference, channels: info.format.mChannelsPerFrame)
-            clientFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100,
-                                         interleaved: false, channelLayout: layout)
             guard let converter = AVAudioConverter(from: clientFormat, to: format) else {
                 throw DemucsError.invalidAudioFormat
             }
             converter.downmix = true
             downmix = converter
         }
-        var description = clientFormat.streamDescription.pointee
-        try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientDataFormat,
-                                         UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &description))
-        if let layout = clientFormat.channelLayout, downmix != nil {
-            // Codecs such as ALAC decode in their native order unless the client layout is explicit.
-            let size = MemoryLayout<AudioChannelLayout>.size
-                + max(0, Int(layout.layout.pointee.mNumberChannelDescriptions) - 1) * MemoryLayout<AudioChannelDescription>.size
-            try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientChannelLayout,
-                                             UInt32(size), layout.layout))
-        }
+        try configureClient(reference, format: clientFormat, channels: info.format.mChannelsPerFrame)
         guard let decoded = AVAudioPCMBuffer(pcmFormat: clientFormat, frameCapacity: 16_384),
               let buffer = downmix == nil ? decoded : AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384),
               let channels = buffer.floatChannelData else { throw DemucsError.invalidAudioFormat }
@@ -61,6 +50,10 @@ enum StreamingAudio {
         var sum = 0.0
         var sumSquares = 0.0
         var stereoSumSquares = 0.0
+        let capacity = Int(buffer.frameCapacity)
+        var left = [Double](repeating: 0, count: capacity)
+        var right = [Double](repeating: 0, count: capacity)
+        var mono = [Double](repeating: 0, count: capacity)
         while true {
             try Task.checkCancellation()
             decoded.frameLength = decoded.frameCapacity
@@ -69,18 +62,37 @@ enum StreamingAudio {
             guard frames > 0 else { break }
             decoded.frameLength = frames
             try downmix?.convert(to: buffer, from: decoded)
-            for i in 0..<Int(buffer.frameLength) {
+            let block = Int(buffer.frameLength)
+            guard block > 0 else { continue }
+            for i in 0..<block {
                 guard channels[0][i].isFinite, channels[1][i].isFinite else {
                     throw DemucsError.conversionFailed("The source contains non-finite audio samples.")
                 }
-                // Demucs normalizes against the mono reference signal.
-                let mono = (Double(channels[0][i]) + Double(channels[1][i])) * 0.5
-                sum += mono
-                sumSquares += mono * mono
-                stereoSumSquares += (Double(channels[0][i]) * Double(channels[0][i])
-                    + Double(channels[1][i]) * Double(channels[1][i])) * 0.5
             }
-            count += Int(buffer.frameLength)
+            left.withUnsafeMutableBufferPointer { left in
+                right.withUnsafeMutableBufferPointer { right in
+                    mono.withUnsafeMutableBufferPointer { mono in
+                        vDSP_vspdp(channels[0], 1, left.baseAddress!, 1, vDSP_Length(block))
+                        vDSP_vspdp(channels[1], 1, right.baseAddress!, 1, vDSP_Length(block))
+                        // Demucs normalizes against the mono reference signal.
+                        vDSP_vaddD(left.baseAddress!, 1, right.baseAddress!, 1, mono.baseAddress!, 1, vDSP_Length(block))
+                        var half = 0.5
+                        vDSP_vsmulD(mono.baseAddress!, 1, &half, mono.baseAddress!, 1, vDSP_Length(block))
+                        var blockSum = 0.0
+                        vDSP_sveD(mono.baseAddress!, 1, &blockSum, vDSP_Length(block))
+                        sum += blockSum
+                        var meanSquare = 0.0
+                        vDSP_measqvD(mono.baseAddress!, 1, &meanSquare, vDSP_Length(block))
+                        sumSquares += meanSquare * Double(block)
+                        var leftEnergy = 0.0
+                        var rightEnergy = 0.0
+                        vDSP_svesqD(left.baseAddress!, 1, &leftEnergy, vDSP_Length(block))
+                        vDSP_svesqD(right.baseAddress!, 1, &rightEnergy, vDSP_Length(block))
+                        stereoSumSquares += (leftEnergy + rightEnergy) * 0.5
+                    }
+                }
+            }
+            count += block
             try writer.write(from: buffer)
         }
         guard count > 0 else { throw DemucsError.unreadableSource("The file contains no audio that could be decoded.") }
@@ -109,6 +121,46 @@ enum StreamingAudio {
         let frames = try sourceInfo(reference).frames
         guard frames > 0 else { return nil }
         return frames
+    }
+
+    /// Reads one decode block so a file that opens but yields no audio fails before Core ML loads.
+    static func probeFirstBlock(of source: URL) throws {
+        var reference: ExtAudioFileRef?
+        try check(ExtAudioFileOpenURL(source as CFURL, &reference))
+        guard let reference else { throw DemucsError.invalidAudioFormat }
+        defer { ExtAudioFileDispose(reference) }
+        let info = try sourceInfo(reference)
+        let clientFormat = try decodingFormat(of: reference, channels: info.format.mChannelsPerFrame)
+        try configureClient(reference, format: clientFormat, channels: info.format.mChannelsPerFrame)
+        guard let decoded = AVAudioPCMBuffer(pcmFormat: clientFormat, frameCapacity: 16_384) else {
+            throw DemucsError.invalidAudioFormat
+        }
+        try Task.checkCancellation()
+        decoded.frameLength = decoded.frameCapacity
+        var frames = decoded.frameCapacity
+        try check(ExtAudioFileRead(reference, &frames, decoded.mutableAudioBufferList))
+        guard frames > 0 else { throw DemucsError.unreadableSource("The file contains no audio that could be decoded.") }
+    }
+
+    private static func decodingFormat(of reference: ExtAudioFileRef, channels: UInt32) throws -> AVAudioFormat {
+        guard channels > 2 else { return format }
+        let layout = try channelLayout(of: reference, channels: channels)
+        return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100,
+                             interleaved: false, channelLayout: layout)
+    }
+
+    private static func configureClient(_ reference: ExtAudioFileRef, format clientFormat: AVAudioFormat,
+                                        channels: UInt32) throws {
+        var description = clientFormat.streamDescription.pointee
+        try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientDataFormat,
+                                         UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &description))
+        if channels > 2, let layout = clientFormat.channelLayout {
+            // Codecs such as ALAC decode in their native order unless the client layout is explicit.
+            let size = MemoryLayout<AudioChannelLayout>.size
+                + max(0, Int(layout.layout.pointee.mNumberChannelDescriptions) - 1) * MemoryLayout<AudioChannelDescription>.size
+            try check(ExtAudioFileSetProperty(reference, kExtAudioFileProperty_ClientChannelLayout,
+                                             UInt32(size), layout.layout))
+        }
     }
 
     private static func sourceInfo(_ reference: ExtAudioFileRef) throws -> (format: AudioStreamBasicDescription, frames: Int) {
@@ -289,13 +341,21 @@ enum StreamingAudio {
 private final class NetworkPath: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let status = OSAllocatedUnfairLock<NWPath.Status?>(initialState: nil)
+    private let started = ContinuousClock.now
 
     init() {
         monitor.pathUpdateHandler = { [status] path in status.withLock { $0 = path.status } }
         monitor.start(queue: DispatchQueue(label: "Isolate.StreamingAudio.network"))
     }
 
-    var isOffline: Bool { status.withLock { $0 } == .unsatisfied }
+    var isOffline: Bool {
+        status.withLock { current in
+            if let current { return current == .unsatisfied }
+            // Without an initial path update, fail closed after the same ~2 s budget
+            // used for a confirmed offline wait.
+            return started.duration(to: .now) >= .seconds(2)
+        }
+    }
 
     func stop() { monitor.cancel() }
 }

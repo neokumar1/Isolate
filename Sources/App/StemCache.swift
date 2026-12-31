@@ -86,13 +86,33 @@ enum StemCache {
     }
 
     /// Fails before decoding and inference when the cache volume cannot hold the result.
-    static func ensureSpace(forFrames frames: Int?) throws {
+    /// Replacing an invalid cache keeps that generation until publication finishes, so
+    /// its size (or another full generation when the size is unknown) is included.
+    static func ensureSpace(forFrames frames: Int?, replacing destination: URL? = nil) throws {
         guard let frames else { return }
+        var needed = requiredBytes(forFrames: frames)
+        if let destination, FileManager.default.fileExists(atPath: destination.path) {
+            needed += directoryBytes(at: destination) ?? requiredBytes(forFrames: frames)
+        }
         var volume = root
         volume.removeAllCachedResourceValues()
         let available = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
-        try ensureSpace(needed: requiredBytes(forFrames: frames), available: available)
+        try ensureSpace(needed: needed, available: available)
+    }
+
+    static func directoryBytes(at directory: URL) -> Int64? {
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
+        ) else { return nil }
+        var total: Int64 = 0
+        for case let url as URL in enumerator {
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values?.isRegularFile == true else { continue }
+            guard let size = values?.fileSize else { return nil }
+            total += Int64(size)
+        }
+        return total
     }
 
     static func ensureSpace(needed: Int64, available: Int64?) throws {
