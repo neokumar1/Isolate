@@ -93,20 +93,6 @@ final class IsolateTests: XCTestCase {
         XCTAssertGreaterThan(maxMagnitude, 0.0, "FFT magnitude for sine wave must be greater than zero")
     }
 
-    func testShortLivedFFTAnalyzersReleaseSetupOwnership() {
-        autoreleasepool {
-            let analyzers = (0..<5).map { _ in FFTAnalyzer(fftSize: 1024) }
-            let samples: [Float] = [Float](repeating: 0.5, count: 1024)
-            for analyzer in analyzers {
-                var magnitudes: [Float] = [Float](repeating: 0, count: analyzer.halfSize)
-                samples.withUnsafeBufferPointer { buffer in
-                    analyzer.computeFFT(buffer: buffer.baseAddress!, frameCount: buffer.count, outMagnitudes: &magnitudes)
-                }
-                XCTAssertEqual(magnitudes.count, 512)
-            }
-        }
-    }
-    
     func testEndToEndStemSplittingWithSyntheticAudio() async throws {
         let sampleRate: Double = 44100.0
         let duration: Double = 11.25

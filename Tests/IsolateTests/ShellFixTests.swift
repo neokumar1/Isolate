@@ -4,7 +4,6 @@ import CryptoKit
 import MediaPlayer
 import SQLite3
 import SwiftData
-import SwiftUI
 @testable import Isolate
 
 /// Stands in for another unsandboxed app's entity sharing default.store.
@@ -179,7 +178,7 @@ final class ShellFixTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "Isolate/Library Backups").path))
     }
 
-    // MARK: - Search, order and headers
+    // MARK: - Next and previous order
 
     func testNextAndPreviousFollowSidebarFolderOrder() {
         let a1 = track("a1", title: "a1", folder: "A", added: Date(timeIntervalSince1970: 1))

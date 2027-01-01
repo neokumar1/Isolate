@@ -1,7 +1,6 @@
 import XCTest
 import SwiftUI
 import AppKit
-import AVFoundation
 @testable import Isolate
 
 @MainActor

@@ -32,7 +32,7 @@ final class FinalSeparationTests: XCTestCase {
         }
     }
 
-    // MARK: - Folder listing window (separation-3)
+    // MARK: - Folder listing window
 
     func testFolderImportWaitsForASeparationStartedWhileListing() async throws {
         let restoreAutoPlay = Hardening.disableAutoPlay()
