@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 @preconcurrency import UserNotifications
 
 @MainActor

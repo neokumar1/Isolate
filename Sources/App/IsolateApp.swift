@@ -314,7 +314,7 @@ struct ContentView: View {
                 .frame(width: 270)
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
-                .transition(.identity) // 0ms Instant Nothing Hardware Snap
+                .transition(.identity)
                 
                 Divider()
                     .background(theme.hairline)
@@ -398,9 +398,7 @@ struct ContentView: View {
             // Global ⌘B Keyboard Shortcut for Sidebar Toggle
             Button("") {
                 Haptics.playClick()
-                withAnimation(.easeOut(duration: 0.12)) {
-                    isSidebarVisible.toggle()
-                }
+                isSidebarVisible.toggle()
             }
             .keyboardShortcut("b", modifiers: [.command])
             .hidden()
@@ -410,7 +408,6 @@ struct ContentView: View {
         .sheet(isPresented: $isShowingRenameModal) {
             if let track = trackToRename {
                 RenameModalCard(
-                        trackTitle: track.title,
                         renameText: $renameText,
                         onCancel: {
                             isShowingRenameModal = false
@@ -685,7 +682,6 @@ struct MoveToApplicationsModalCard: View {
 }
 
 struct RenameModalCard: View {
-    let trackTitle: String
     @Binding var renameText: String
     let onCancel: () -> Void
     let onSave: (String) -> Void
@@ -695,8 +691,6 @@ struct RenameModalCard: View {
     @State private var isSaveHovered = false
     @FocusState private var isTitleFocused: Bool
     
-    /// Long enough for any real title; a pasted paragraph would otherwise push
-    /// the delete confirmation's buttons off screen.
     static let maxTitleLength = 200
 
     static func sanitizedTitle(_ text: String) -> String? {
@@ -971,7 +965,7 @@ struct WindowAccessor: NSViewRepresentable {
         let isDark = ThemeManager.shared.isDark
         let theme = ThemeManager.shared.currentTheme
         if coordinator.lastIsDark != isDark || coordinator.lastTheme != theme {
-            window.backgroundColor = isDark ? .black : NSColor(red: 0.93, green: 0.93, blue: 0.94, alpha: 1.0)
+            window.backgroundColor = NSColor(ThemeManager.shared.background)
             window.appearance = theme == .system ? nil : NSAppearance(named: isDark ? .darkAqua : .aqua)
             coordinator.lastIsDark = isDark
             coordinator.lastTheme = theme

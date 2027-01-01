@@ -175,7 +175,7 @@ final class UIFixTests: XCTestCase {
         let padding: CGFloat = 20 // HeaderCenterTelemetryModule's horizontal padding
 
         // Default 1280x800 window with the library open leaves the player 1009pt.
-        let defaultWindow = PlayerHeaderMetrics(width: 1009, isCompactHeight: false, hasSidebarToggle: true, isSidebarClosed: false)
+        let defaultWindow = PlayerHeaderMetrics(width: 1009, isCompactHeight: false, isSidebarClosed: false)
         XCTAssertTrue(defaultWindow.showsHUD)
         XCTAssertGreaterThanOrEqual(defaultWindow.trackInfoWidth, 240)
         let fullLabels = idealWidth(HUDTopBar(showsMetadata: false, isCompactHeight: false).environment(engine))
@@ -185,7 +185,7 @@ final class UIFixTests: XCTestCase {
         // The narrowest header that still shows the HUD must fit the short tab names.
         for compactHeight in [false, true] {
             let narrowest = PlayerHeaderMetrics(width: PlayerHeaderMetrics.hudVisibleWidth, isCompactHeight: compactHeight,
-                                                hasSidebarToggle: true, isSidebarClosed: false)
+                                                isSidebarClosed: false)
             let shortLabels = idealWidth(HUDTopBar(showsMetadata: false, usesShortLabels: true,
                                                    isCompactHeight: compactHeight).environment(engine))
             XCTAssertLessThanOrEqual(shortLabels + padding, narrowest.hudWidth)

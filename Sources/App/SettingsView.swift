@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 @MainActor
 @Observable
@@ -16,18 +15,12 @@ public final class AppSettings {
         didSet {
             AppPreferences.defaults.set(!isMenuBarMiniPlayerEnabled, forKey: "isMenuBarDisabled")
             MenuBarManager.shared.setEnabled(isMenuBarMiniPlayerEnabled)
-            if isMenuBarMiniPlayerEnabled {
-                Haptics.playClick()
-            }
         }
     }
     
     public var isHapticsEnabled: Bool {
         didSet {
             AppPreferences.defaults.set(!isHapticsEnabled, forKey: "isHapticsDisabled")
-            if isHapticsEnabled {
-                Haptics.playClick()
-            }
         }
     }
     
@@ -58,7 +51,6 @@ public final class AppSettings {
         isHapticsEnabled = true
         isAutoPlayOnSelect = true
         waveformSensitivity = 1.0
-        MenuBarManager.shared.setEnabled(true)
         ThemeManager.shared.applyTheme(.system)
         Haptics.playClick()
     }
@@ -67,7 +59,7 @@ public final class AppSettings {
 struct SettingsModalCard: View {
     let onDismiss: () -> Void
     
-    @State private var selectedTab: Int = 0 // 0 = Settings, 1 = Shortcuts
+    @State private var selectedTab: Int = 0
     @Bindable private var settings = AppSettings.shared
     @Bindable private var theme = ThemeManager.shared
     @State private var isCloseHovered = false
@@ -75,7 +67,6 @@ struct SettingsModalCard: View {
     
     var body: some View {
         VStack(spacing: 16) {
-            // Header: Title & Tab Switcher
             HStack {
                 HStack(spacing: 8) {
                     Image(systemName: "slider.horizontal.3")
@@ -89,7 +80,6 @@ struct SettingsModalCard: View {
                 
                 Spacer()
                 
-                // Tab Switcher [ SETTINGS | SHORTCUTS ]
                 HStack(spacing: 4) {
                     Button(action: {
                         Haptics.playClick()
@@ -133,8 +123,7 @@ struct SettingsModalCard: View {
             Divider()
                 .background(theme.hairline)
             
-            // Content Area based on Tab — Pinned to exact height of 345pt for rock-solid consistency.
-            // The shortcut list is taller than that, so it scrolls instead of clipping.
+            // The shortcut list is taller than the 345pt pane, so it scrolls instead of clipping.
             Group {
                 if selectedTab == 0 {
                     settingsTabContent
@@ -159,7 +148,6 @@ struct SettingsModalCard: View {
             Divider()
                 .background(theme.hairline)
             
-            // Footer: Reset & Close Buttons — Pinned height of 32pt
             HStack {
                 if selectedTab == 0 {
                     Button(action: {
@@ -216,7 +204,7 @@ struct SettingsModalCard: View {
         }
         .onExitCommand(perform: onDismiss)
         .padding(24)
-        .frame(width: 540, height: 510) // Constant width and height for complete visual consistency
+        .frame(width: 540, height: 510)
         .background(theme.modalBackground)
         .compositingGroup()
         .border(theme.cardBorder, width: 1)
@@ -274,7 +262,7 @@ struct SettingsModalCard: View {
             
             settingRow(
                 title: "WAVEFORM SENSITIVITY",
-                subtitle: "Dynamic height multiplier for master & stem waveforms"
+                subtitle: "Dynamic height multiplier for stem meters"
             ) {
                 HStack(spacing: 6) {
                     sensitivityButton(0.7, label: "0.7x")
@@ -404,8 +392,12 @@ struct SettingsModalCard: View {
     
     private func toggleSwitch(_ label: String, isOn: Binding<Bool>) -> some View {
         Button(action: {
+            let enablingHaptics = !AppSettings.shared.isHapticsEnabled
             Haptics.playClick()
             isOn.wrappedValue.toggle()
+            if enablingHaptics && AppSettings.shared.isHapticsEnabled {
+                Haptics.playClick()
+            }
         }) {
             HStack(spacing: 0) {
                 Text("ON")
