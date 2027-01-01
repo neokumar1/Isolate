@@ -28,7 +28,7 @@ final class EngineFixTests: XCTestCase {
                           vocalStemURL: urls[0], bassStemURL: urls[2], drumStemURL: urls[1], otherStemURL: urls[3])
     }
 
-    /// Polls the live meters. Returns the loudest master waveform block and each stem's peak.
+    /// Polls the live meters. Returns the loudest master artwork energy and each stem's peak.
     private func observeMeters(_ engine: AudioEngineManager, for duration: Duration = .milliseconds(600)) async throws -> (master: Float, stems: [Float]) {
         var master: Float = 0
         var stems = [Float](repeating: 0, count: 4)
@@ -36,7 +36,7 @@ final class EngineFixTests: XCTestCase {
         let end = clock.now + duration
         while clock.now < end {
             try await Task.sleep(for: .milliseconds(15))
-            master = max(master, engine.masterMeter.waveform.max() ?? 0)
+            master = max(master, engine.masterMeter.artworkEnergy)
             for index in stems.indices { stems[index] = max(stems[index], engine.stemMeters[index].peak) }
         }
         return (master, stems)
