@@ -255,11 +255,13 @@ public struct PlayerView: View {
     }
 }
 
+@MainActor
 private func toggleStemMute(_ index: Int, engine: AudioEngineManager) {
     Haptics.playClick()
     engine.toggleMute(index)
 }
 
+@MainActor
 private func toggleStemSolo(_ index: Int, engine: AudioEngineManager) {
     Haptics.playClick()
     engine.soloStem(index)
