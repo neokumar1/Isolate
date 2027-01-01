@@ -28,12 +28,12 @@ struct GridBackground: View {
 public struct PlayerView: View {
     @Environment(AudioEngineManager.self) private var engineManager
     @State private var theme = ThemeManager.shared
-    var isSidebarVisible: Binding<Bool>?
+    var isSidebarVisible: Binding<Bool>
 
     @State private var isShowingShortcutCard = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(isSidebarVisible: Binding<Bool>? = nil) {
+    public init(isSidebarVisible: Binding<Bool>) {
         self.isSidebarVisible = isSidebarVisible
     }
 
@@ -90,15 +90,12 @@ public struct PlayerView: View {
             let metrics = PlayerHeaderMetrics(
                 width: geo.size.width,
                 isCompactHeight: isCompactHeight,
-                hasSidebarToggle: isSidebarVisible != nil,
-                isSidebarClosed: isSidebarVisible?.wrappedValue == false
+                isSidebarClosed: !isSidebarVisible.wrappedValue
             )
             let trackInfoWidth: CGFloat? = metrics.showsHUD ? metrics.trackInfoWidth : nil
             
             HStack(spacing: metrics.spacing) {
-                if let isSidebarVisible = isSidebarVisible {
-                    sidebarToggleButton(isSidebarVisible: isSidebarVisible)
-                }
+                sidebarToggleButton
                 
                 AlbumArtView(image: engineManager.albumArt, size: metrics.artSize)
                 
@@ -118,12 +115,10 @@ public struct PlayerView: View {
         .frame(height: isCompactHeight ? 122 : 152)
     }
     
-    private func sidebarToggleButton(isSidebarVisible: Binding<Bool>) -> some View {
+    private var sidebarToggleButton: some View {
         Button(action: {
             Haptics.playClick()
-            withAnimation(.easeOut(duration: 0.12)) {
-                isSidebarVisible.wrappedValue.toggle()
-            }
+            isSidebarVisible.wrappedValue.toggle()
         }) {
             ZStack {
                 RoundedRectangle(cornerRadius: 3)
@@ -204,15 +199,15 @@ public struct PlayerView: View {
     private func shortcutsOverlay(showsHUD: Bool) -> some View {
         Group {
             Group {
-                Button("") { toggleSolo(0) }.keyboardShortcut("1", modifiers: []).hidden()
-                Button("") { toggleSolo(1) }.keyboardShortcut("2", modifiers: []).hidden()
-                Button("") { toggleSolo(2) }.keyboardShortcut("3", modifiers: []).hidden()
-                Button("") { toggleSolo(3) }.keyboardShortcut("4", modifiers: []).hidden()
+                Button("") { toggleStemSolo(0, engine: engineManager) }.keyboardShortcut("1", modifiers: []).hidden()
+                Button("") { toggleStemSolo(1, engine: engineManager) }.keyboardShortcut("2", modifiers: []).hidden()
+                Button("") { toggleStemSolo(2, engine: engineManager) }.keyboardShortcut("3", modifiers: []).hidden()
+                Button("") { toggleStemSolo(3, engine: engineManager) }.keyboardShortcut("4", modifiers: []).hidden()
                 
-                Button("") { toggleMute(0) }.keyboardShortcut("v", modifiers: []).hidden()
-                Button("") { toggleMute(1) }.keyboardShortcut("d", modifiers: []).hidden()
-                Button("") { toggleMute(2) }.keyboardShortcut("b", modifiers: []).hidden()
-                Button("") { toggleMute(3) }.keyboardShortcut("o", modifiers: []).hidden()
+                Button("") { toggleStemMute(0, engine: engineManager) }.keyboardShortcut("v", modifiers: []).hidden()
+                Button("") { toggleStemMute(1, engine: engineManager) }.keyboardShortcut("d", modifiers: []).hidden()
+                Button("") { toggleStemMute(2, engine: engineManager) }.keyboardShortcut("b", modifiers: []).hidden()
+                Button("") { toggleStemMute(3, engine: engineManager) }.keyboardShortcut("o", modifiers: []).hidden()
                 
                 Button("") { engineManager.applyResetMix() }.keyboardShortcut("r", modifiers: []).hidden()
                 Button("") { engineManager.applyAcapella() }.keyboardShortcut("a", modifiers: []).hidden()
@@ -227,10 +222,8 @@ public struct PlayerView: View {
                         engineManager.setHUDMode(mode)
                         // The HUD only fits beside the library in wide windows; make the
                         // requested mode visible instead of switching it off-screen.
-                        if !showsHUD, let isSidebarVisible, isSidebarVisible.wrappedValue {
-                            withAnimation(.easeOut(duration: 0.12)) {
-                                isSidebarVisible.wrappedValue = false
-                            }
+                        if !showsHUD, isSidebarVisible.wrappedValue {
+                            isSidebarVisible.wrappedValue = false
                         }
                     }.keyboardShortcut(KeyEquivalent(Character("\(mode + 1)")), modifiers: [.command]).hidden()
                 }
@@ -260,16 +253,18 @@ public struct PlayerView: View {
             }.keyboardShortcut("?", modifiers: []).hidden()
         }
     }
-    
-    private func toggleMute(_ index: Int) {
-        Haptics.playClick()
-        engineManager.toggleMute(index)
-    }
-    
-    private func toggleSolo(_ index: Int) {
-        Haptics.playClick()
-        engineManager.soloStem(index)
-    }
+}
+
+@MainActor
+private func toggleStemMute(_ index: Int, engine: AudioEngineManager) {
+    Haptics.playClick()
+    engine.toggleMute(index)
+}
+
+@MainActor
+private func toggleStemSolo(_ index: Int, engine: AudioEngineManager) {
+    Haptics.playClick()
+    engine.soloStem(index)
 }
 
 /// Owns the four channel bindings so a fader, pan, or EQ drag invalidates this
@@ -297,8 +292,8 @@ struct StemMixerView: View {
                 isAnySoloed: anySolo,
                 isPlaying: engine.isPlaying,
                 isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(0) },
-                onToggleSolo: { toggleSolo(0) },
+                onToggleMute: { toggleStemMute(0, engine: engineManager) },
+                onToggleSolo: { toggleStemSolo(0, engine: engineManager) },
                 onResetEQ: { engine.resetStemEQ(0) }
             )
             StemChannelView(
@@ -315,8 +310,8 @@ struct StemMixerView: View {
                 isAnySoloed: anySolo,
                 isPlaying: engine.isPlaying,
                 isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(1) },
-                onToggleSolo: { toggleSolo(1) },
+                onToggleMute: { toggleStemMute(1, engine: engineManager) },
+                onToggleSolo: { toggleStemSolo(1, engine: engineManager) },
                 onResetEQ: { engine.resetStemEQ(1) }
             )
             StemChannelView(
@@ -333,8 +328,8 @@ struct StemMixerView: View {
                 isAnySoloed: anySolo,
                 isPlaying: engine.isPlaying,
                 isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(2) },
-                onToggleSolo: { toggleSolo(2) },
+                onToggleMute: { toggleStemMute(2, engine: engineManager) },
+                onToggleSolo: { toggleStemSolo(2, engine: engineManager) },
                 onResetEQ: { engine.resetStemEQ(2) }
             )
             StemChannelView(
@@ -351,23 +346,13 @@ struct StemMixerView: View {
                 isAnySoloed: anySolo,
                 isPlaying: engine.isPlaying,
                 isCompactHeight: isCompactHeight,
-                onToggleMute: { toggleMute(3) },
-                onToggleSolo: { toggleSolo(3) },
+                onToggleMute: { toggleStemMute(3, engine: engineManager) },
+                onToggleSolo: { toggleStemSolo(3, engine: engineManager) },
                 onResetEQ: { engine.resetStemEQ(3) }
             )
         }
         .padding(.horizontal, isCompactHeight ? 16 : 24)
         .frame(maxHeight: .infinity)
-    }
-
-    private func toggleMute(_ index: Int) {
-        Haptics.playClick()
-        engineManager.toggleMute(index)
-    }
-
-    private func toggleSolo(_ index: Int) {
-        Haptics.playClick()
-        engineManager.soloStem(index)
     }
 }
 
@@ -709,7 +694,6 @@ struct PanKnobView: View {
     
     var body: some View {
         VStack(spacing: isCompactHeight ? 1 : 3) {
-            // Header: PAN label + Value Readout
             HStack {
                 Text("PAN")
                     .font(.custom("DotGothic16-Regular", size: isCompactHeight ? 8.0 : 8.5))
@@ -722,7 +706,6 @@ struct PanKnobView: View {
             }
             .padding(.horizontal, 4)
             
-            // Interactive Bipolar Stereo Bar
             GeometryReader { geo in
                 let width = geo.size.width
                 let height = geo.size.height
@@ -731,7 +714,6 @@ struct PanKnobView: View {
                 let thumbX = centerX + (normalizedPan * (centerX - 6))
                 
                 ZStack(alignment: .leading) {
-                    // Track Groove
                     RoundedRectangle(cornerRadius: 2)
                         .fill(theme.faderTrack)
                         .frame(width: width, height: isCompactHeight ? 5 : 6)
@@ -741,13 +723,11 @@ struct PanKnobView: View {
                         )
                         .position(x: centerX, y: height / 2.0)
                     
-                    // Center Zero Detent Pip
                     Rectangle()
                         .fill(theme.textSecondary)
                         .frame(width: 1.5, height: isCompactHeight ? 8 : 10)
                         .position(x: centerX, y: height / 2.0)
                     
-                    // Active Bipolar Fill from Center to Thumb
                     if !isCenter {
                         let fillWidth = abs(thumbX - centerX)
                         let fillOriginX = min(thumbX, centerX) + (fillWidth / 2.0)
@@ -758,7 +738,6 @@ struct PanKnobView: View {
                             .position(x: fillOriginX, y: height / 2.0)
                     }
                     
-                    // Thumb Needle / Pip
                     RoundedRectangle(cornerRadius: 1)
                         .fill(isCenter ? theme.faderThumb : theme.accentRed)
                         .frame(width: 3.5, height: isCompactHeight ? 10 : 12)
@@ -865,7 +844,6 @@ struct RotaryEQKnobView: View {
                 .foregroundColor(theme.textSecondary)
             
             ZStack {
-                // Outer Dial Track (-135 to +135 deg)
                 Circle()
                     .trim(from: 0.125, to: 0.875)
                     .stroke(
@@ -875,13 +853,11 @@ struct RotaryEQKnobView: View {
                     .rotationEffect(.degrees(90))
                     .frame(width: trackDiameter, height: trackDiameter)
                 
-                // Zero Detent Pip at 12 o'clock
                 Rectangle()
                     .fill(theme.textSecondary)
                     .frame(width: 1.5, height: isCompactHeight ? 2.5 : 3.5)
                     .offset(y: dialOffset)
                 
-                // Quarter-turn Tick marks at -6dB and +6dB
                 Rectangle()
                     .fill(theme.hairline)
                     .frame(width: 1, height: isCompactHeight ? 2.0 : 2.5)
@@ -894,7 +870,6 @@ struct RotaryEQKnobView: View {
                     .offset(y: dialOffset)
                     .rotationEffect(.degrees(67.5))
                 
-                // Active Gain Arc
                 if !isBypassed && abs(gain) >= 0.15 {
                     if gain > 0 {
                         Circle()
@@ -917,7 +892,6 @@ struct RotaryEQKnobView: View {
                     }
                 }
                 
-                // Machined Knob Cap
                 Circle()
                     .fill(theme.knobFace)
                     .frame(width: capDiameter, height: capDiameter)
@@ -929,7 +903,6 @@ struct RotaryEQKnobView: View {
                             )
                     )
                 
-                // Pointer Needle
                 Rectangle()
                     .fill(accentColor)
                     .frame(width: 1.5, height: needleLen)
@@ -1011,13 +984,11 @@ struct StemEQChannelStripView: View {
     
     var body: some View {
         VStack(spacing: isCompactHeight ? 3 : 5) {
-            // Hairline Boundary Top
             Rectangle()
                 .fill(theme.hairline)
                 .frame(height: 1)
                 .padding(.horizontal, 4)
             
-            // Header Bar
             HStack {
                 Button(action: {
                     Haptics.playClick()
@@ -1076,14 +1047,12 @@ struct StemEQChannelStripView: View {
             }
             .padding(.horizontal, 4)
             
-            // 3 Rotary Knobs Row: LOW (100Hz), MID (1kHz), HIGH (10kHz)
             HStack(spacing: 2) {
                 RotaryEQKnobView(bandName: "LOW", freqLabel: "100Hz", gain: $low, isBypassed: isEffectivelyBypassed, channelName: channelName, isCompactHeight: isCompactHeight)
                 RotaryEQKnobView(bandName: "MID", freqLabel: "1.0kHz", gain: $mid, isBypassed: isEffectivelyBypassed, channelName: channelName, isCompactHeight: isCompactHeight)
                 RotaryEQKnobView(bandName: "HIGH", freqLabel: "10kHz", gain: $high, isBypassed: isEffectivelyBypassed, channelName: channelName, isCompactHeight: isCompactHeight)
             }
             
-            // Hairline Boundary Bottom
             Rectangle()
                 .fill(theme.hairline)
                 .frame(height: 1)
@@ -1296,7 +1265,6 @@ struct AlbumArtView: View {
     
     var body: some View {
         ZStack {
-            // Hardware OLED display substrate
             panelSubstrate
             
             if let _ = image {
@@ -1312,13 +1280,11 @@ struct AlbumArtView: View {
                     let audioEnergy = engineManager.isPlaying ? Double(engineManager.masterMeter.artworkEnergy) : 0.0
                     let pulse = engineManager.isPlaying && !reduceMotion ? 1.0 + (audioEnergy * 0.05) : 1.0
 
-                    // Real-Time 50x50 Full-Color RGB Dot-Matrix LED Screen
                     Canvas { context, sz in
                         let gridSize = 50
                         let cellWidth = sz.width / CGFloat(gridSize)
                         let cellHeight = sz.height / CGFloat(gridSize)
 
-                        // Uniform, crisp circular LED dot radius across all luminance levels (fill ratio 0.90)
                         let baseDotRadius = (cellWidth * 0.5) * 0.90
                         let dotRadius = min(cellWidth * 0.48, baseDotRadius * CGFloat(pulse))
                         
@@ -1339,7 +1305,6 @@ struct AlbumArtView: View {
                     }
                     .frame(width: size, height: size)
                 } else if let img = image {
-                    // Smooth transitional placeholder while dot matrix loads
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -1347,7 +1312,6 @@ struct AlbumArtView: View {
                         .clipped()
                 }
             } else {
-                // Standby diagnostic crosslines when no artwork exists
                 ZStack {
                     theme.surface
                     Rectangle()
@@ -1369,11 +1333,9 @@ struct AlbumArtView: View {
                 }
             }
             
-            // Outer Hardware Border (Theme-aware)
             Rectangle()
                 .stroke(theme.cardBorder, lineWidth: 1)
             
-            // Corner Accents (Nothing Hardware Style)
             CornerBrackets()
         }
         .frame(width: size, height: size)
@@ -1444,22 +1406,18 @@ struct CornerBrackets: View {
             let len: CGFloat = 8.0
             
             Path { p in
-                // Top-Left
                 p.move(to: CGPoint(x: 0, y: len))
                 p.addLine(to: CGPoint(x: 0, y: 0))
                 p.addLine(to: CGPoint(x: len, y: 0))
                 
-                // Top-Right
                 p.move(to: CGPoint(x: w - len, y: 0))
                 p.addLine(to: CGPoint(x: w, y: 0))
                 p.addLine(to: CGPoint(x: w, y: len))
                 
-                // Bottom-Left
                 p.move(to: CGPoint(x: 0, y: h - len))
                 p.addLine(to: CGPoint(x: 0, y: h))
                 p.addLine(to: CGPoint(x: len, y: h))
                 
-                // Bottom-Right
                 p.move(to: CGPoint(x: w - len, y: h))
                 p.addLine(to: CGPoint(x: w, y: h))
                 p.addLine(to: CGPoint(x: w, y: h - len))
@@ -1671,7 +1629,6 @@ struct TransportBar: View {
             let w = geo.size.width
             let timeString = engineManager.currentTimeString
             let metrics = Metrics.forWidth(w, timeLabel: timeString)
-            // Only below the window's minimum width: keep the seek bar usable.
             let hidesTempoControls = w - metrics.fixedWidth(timeLabel: timeString) < 40
             
             HStack(spacing: metrics.spacing) {
@@ -1680,7 +1637,6 @@ struct TransportBar: View {
                 progressBar
                     .frame(minWidth: 50)
                 
-                // A-B Loop Quick Toggle
                 loopButton(metrics)
                 
                 if !hidesTempoControls {
@@ -2299,7 +2255,6 @@ struct PlayerHeaderMetrics {
     
     let width: CGFloat
     var isCompactHeight = false
-    var hasSidebarToggle = true
     var isSidebarClosed = false
     
     static func showsHUD(width: CGFloat) -> Bool {
@@ -2314,7 +2269,7 @@ struct PlayerHeaderMetrics {
     
     /// Everything in the header row except the track info and the HUD.
     private var chrome: CGFloat {
-        horizontalPadding * 2 + (hasSidebarToggle ? 28 + spacing : 0) + artSize + spacing * 2 + Self.hudGap
+        horizontalPadding * 2 + 28 + spacing + artSize + spacing * 2 + Self.hudGap
     }
     
     var trackInfoWidth: CGFloat {
@@ -2376,16 +2331,14 @@ struct HeaderCenterTelemetryModule: View {
         ZStack {
             theme.surface
             
-            // Outer hardware frame
             Rectangle()
                 .stroke(theme.border, lineWidth: 1)
             
-            // Corner brackets (Nothing aesthetic)
             CornerBrackets()
             
             VStack(spacing: 0) {
-                // Top Telemetry / Mode Switcher Header Bar. Track metadata goes first,
-                // then the tabs switch to short names, so no label ever truncates.
+                // Track metadata goes first, then the tabs switch to short names,
+                // so no label ever truncates.
                 ViewThatFits(in: .horizontal) {
                     HUDTopBar(isCompactHeight: isCompactHeight)
                     HUDTopBar(showsMetadata: false, isCompactHeight: isCompactHeight)
@@ -2398,7 +2351,6 @@ struct HeaderCenterTelemetryModule: View {
                 Divider()
                     .background(theme.hairline)
                 
-                // Display Body
                 ZStack {
                     switch engineManager.activeHUDModeIndex {
                     case 0:
@@ -2481,7 +2433,6 @@ struct HUDTopBar: View {
             
             Spacer(minLength: 8)
             
-            // Mode Switcher Tabs
             HStack(spacing: isCompactHeight ? 2 : 3) {
                 ForEach(0..<Self.modes.count, id: \.self) { idx in
                     let isActive = engineManager.activeHUDModeIndex == idx
@@ -2511,7 +2462,6 @@ struct HUDTopBar: View {
                 }
             }
             
-            // Neural Engine Activity LED
             HStack(spacing: 4) {
                 Circle()
                     .fill(engineManager.isPlaying ? theme.accentRed : theme.textDisabled)
@@ -2767,8 +2717,7 @@ struct StemBalanceHUDView: View {
                 pan: engineManager.vocalPan,
                 isMuted: engineManager.vocalMuted,
                 isSolo: engineManager.vocalSolo,
-                meter: engineManager.stemMeters[0],
-                accentColor: theme.textPrimary
+                meter: engineManager.stemMeters[0]
             )
             StemChannelCardView(
                 index: 1,
@@ -2777,8 +2726,7 @@ struct StemBalanceHUDView: View {
                 pan: engineManager.drumPan,
                 isMuted: engineManager.drumMuted,
                 isSolo: engineManager.drumSolo,
-                meter: engineManager.stemMeters[1],
-                accentColor: theme.textPrimary
+                meter: engineManager.stemMeters[1]
             )
             StemChannelCardView(
                 index: 2,
@@ -2787,8 +2735,7 @@ struct StemBalanceHUDView: View {
                 pan: engineManager.bassPan,
                 isMuted: engineManager.bassMuted,
                 isSolo: engineManager.bassSolo,
-                meter: engineManager.stemMeters[2],
-                accentColor: theme.textPrimary
+                meter: engineManager.stemMeters[2]
             )
             StemChannelCardView(
                 index: 3,
@@ -2797,8 +2744,7 @@ struct StemBalanceHUDView: View {
                 pan: engineManager.otherPan,
                 isMuted: engineManager.otherMuted,
                 isSolo: engineManager.otherSolo,
-                meter: engineManager.stemMeters[3],
-                accentColor: theme.textPrimary
+                meter: engineManager.stemMeters[3]
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2815,7 +2761,6 @@ struct StemChannelCardView: View {
     let isMuted: Bool
     let isSolo: Bool
     let meter: StemMeter
-    let accentColor: Color
     
     private var isAudible: Bool {
         let anySolo = engineManager.vocalSolo || engineManager.drumSolo || engineManager.bassSolo || engineManager.otherSolo
@@ -2844,7 +2789,7 @@ struct StemChannelCardView: View {
             Text(name)
                 .font(.custom("DotGothic16-Regular", size: 9.0))
                 .fontWeight(.bold)
-                .foregroundColor(accentColor)
+                .foregroundColor(theme.textPrimary)
             Spacer()
             Text(isMuted ? "MUTED" : (isSolo ? "SOLO" : "\(Int(vol * 100))%"))
                 .font(.custom("DotGothic16-Regular", size: 8.0))
@@ -3083,7 +3028,6 @@ struct HUDEqualizerCurveView: View {
     
     var body: some View {
         VStack(spacing: 4) {
-            // Top Toolbar: Stem Pills, Preset Quick Actions, Bypass & Reset
             HStack(spacing: 6) {
                 // Narrow HUDs use short stem names, then drop the gain readout. The
                 // menu stays outside: AppKit-backed controls measure unreliably here.
@@ -3103,7 +3047,6 @@ struct HUDEqualizerCurveView: View {
             }
             .frame(height: 16)
             
-            // Curve Canvas
             GeometryReader { geo in
                 let w = geo.size.width
                 let h = geo.size.height
@@ -3184,7 +3127,6 @@ struct HUDEqualizerCurveView: View {
     
     private func stemSelectors(usesShortNames: Bool, showsReadout: Bool) -> some View {
         HStack(spacing: 6) {
-            // Stem Selectors
             HStack(spacing: 2) {
                 ForEach(0..<stemNames.count, id: \.self) { idx in
                     let isSelected = selectedStemIndex == idx
@@ -3216,7 +3158,6 @@ struct HUDEqualizerCurveView: View {
             Spacer(minLength: 4)
             
             if showsReadout {
-                // Readout of currently selected stem's gains
                 HStack(spacing: 4) {
                     gainReadout("L", gain: currentLow)
                     gainReadout("M", gain: currentMid)
@@ -3228,7 +3169,6 @@ struct HUDEqualizerCurveView: View {
         }
     }
     
-    // Presets Dropdown Menu
     private var presetsMenu: some View {
         Menu {
             ForEach(AudioEngineManager.factoryPresets) { preset in

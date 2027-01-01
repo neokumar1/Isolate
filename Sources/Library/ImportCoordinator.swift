@@ -56,7 +56,7 @@ final class ImportCoordinator {
                 return
             }
             guard !audio.isEmpty else {
-                engine.showError("Choose MP3, WAV, FLAC, M4A, AAC, AIFF or CAF audio files, or a folder that contains them.")
+                engine.showError("Choose MP3, WAV, FLAC, M4A, AAC, AIFF, AIFC or CAF audio files, or a folder that contains them.")
                 return
             }
             // A library track re-separated while the folder was listed holds the engine.

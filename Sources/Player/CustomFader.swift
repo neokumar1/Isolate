@@ -58,7 +58,6 @@ struct CustomFader: View {
                                 isDragging = true
                                 
                                 if startValue == nil {
-                                    // Check if drag started on/near thumb vs track jump
                                     let clickY = drag.startLocation.y
                                     let distFromThumb = abs(clickY - thumbCenterY)
                                     if distFromThumb <= 16 {
@@ -139,7 +138,6 @@ struct CustomFader: View {
                         .animation(.easeOut(duration: 0.25), value: isLit)
                     
                     ZStack(alignment: .bottom) {
-                        // Track background slot
                         Rectangle()
                             .fill(theme.faderTrack)
                             .frame(width: 3.5, height: max(0, trackHeight - 12))
@@ -165,9 +163,7 @@ struct CustomFader: View {
                         .frame(width: 48, height: 28)
                         .contentShape(Rectangle())
                     
-                    // Visual Hardware Thumb
                     ZStack {
-                        // Cap Body
                         RoundedRectangle(cornerRadius: 1.5)
                             .fill(theme.faderThumb)
                             .frame(width: 40, height: 14)
@@ -187,7 +183,6 @@ struct CustomFader: View {
                                 y: 0
                             )
                         
-                        // Milled Knurling Grip Accents
                         HStack {
                             Rectangle()
                                 .fill(theme.faderThumbKnurling)

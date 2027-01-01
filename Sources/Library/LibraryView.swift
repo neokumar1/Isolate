@@ -100,26 +100,24 @@ struct LibraryView: View {
     @State private var folderLabels: [URL: String] = [:]
 
     var body: some View {
-        ZStack {
-            VStack(alignment: .leading, spacing: 0) {
-                headerView
-                
-                if !tracks.isEmpty {
-                    searchBar
-                }
-                
-                Divider()
-                    .background(theme.hairline)
-                
-                trackListView
-                
-                Divider()
-                    .background(theme.hairline)
-                
-                footerView
+        VStack(alignment: .leading, spacing: 0) {
+            headerView
+
+            if !tracks.isEmpty {
+                searchBar
             }
-            .background(theme.surface)
+
+            Divider()
+                .background(theme.hairline)
+
+            trackListView
+
+            Divider()
+                .background(theme.hairline)
+
+            footerView
         }
+        .background(theme.surface)
         .onAppear {
             refreshFolderLabels()
             recalculateTotalDuration()
@@ -640,8 +638,7 @@ public final class NothingScroller: NSScroller {
         )
         
         context.addRect(trackRect)
-        let isDark = ThemeManager.shared.isDark
-        context.setFillColor(isDark ? CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.08) : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.08))
+        context.setFillColor(NSColor(ThemeManager.shared.hairline).cgColor)
         context.fillPath()
         
         context.restoreGState()
@@ -670,8 +667,7 @@ public final class NothingScroller: NSScroller {
         // Crisp rectangular thumb (0px corner radius); neutral, since scrolling
         // is not an interrupt state.
         context.addRect(thumbRect)
-        let isDark = ThemeManager.shared.isDark
-        context.setFillColor(isDark ? CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.55) : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.45))
+        context.setFillColor(NSColor(ThemeManager.shared.textSecondary).cgColor)
         context.fillPath()
         
         context.restoreGState()
