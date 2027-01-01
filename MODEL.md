@@ -64,7 +64,7 @@ Runtime loading validates tensor shapes and then separates a built-in ten-second
 The repository variables `ISOLATE_MODEL_ARCHIVE_URL` (HTTPS) and `ISOLATE_MODEL_ARCHIVE_SHA256` hold the values above. Both workflows call `scripts/fetch_release_model.sh`, which accepts the checksum in either case, reuses an already-downloaded zip when `ISOLATE_MODEL_ARCHIVE` points at one, verifies the archive and the reference hashes on every path including a cache hit, and installs the model into the runner's Application Support directory. Build & Test keeps an Actions cache of that zip.
 
 - **Build & Test** fetches the model whenever the variables are available, which includes pushes and pull requests from branches of this repository, and sets `TEST_RUNNER_ISOLATE_REQUIRE_MODEL=1`. Pull requests from forks receive no repository variables, so they build and test without the model and the inference tests skip with a notice.
-- **Prepare Release Draft** always requires the model and successful inference. Only the macOS 15 compatibility job sets `TEST_RUNNER_ISOLATE_ALLOW_INCOMPATIBLE_MODEL=1` to verify safe refusal; the macOS 26 build and release jobs fail if the model is incompatible. The opt-in real-music test also fails when separation fails.
+- **Prepare Release Draft** always requires the model and successful inference. Only the macOS 15 compatibility job sets `TEST_RUNNER_ISOLATE_ALLOW_INCOMPATIBLE_MODEL=1` to verify safe refusal; the macOS 26 build and release jobs fail if the model is incompatible.
 
 Xcode forwards `TEST_RUNNER_ISOLATE_REQUIRE_MODEL=1` to the test process as `ISOLATE_REQUIRE_MODEL=1`, so missing-model inference fails instead of silently skipping. Setting only `ISOLATE_REQUIRE_MODEL` in the invoking shell does not enforce this.
 

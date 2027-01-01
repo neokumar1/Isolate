@@ -32,7 +32,7 @@ https://github.com/neokumar1/Isolate
 
 ## Images and alt text
 
-- Lead image: [full dark mixer](Assets/screenshot-dark.png). The matching [social preview](Assets/social_preview.png) now preserves the whole window, including the transport and export controls.
+- Lead image and social preview: [full dark mixer](Assets/screenshot-dark.png).
 - Second image: [full light mixer](Assets/screenshot-light.png).
 - Optional third image: [separation progress](Assets/screenshot-separating.png).
 - App icon: [Light preview](Assets/AppIcon-macOS27.png) and [Dark preview](Assets/AppIcon-macOS27-Dark.png), rendered from the same bundled layered icon.

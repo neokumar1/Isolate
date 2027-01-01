@@ -2,12 +2,12 @@
 
 ## Current main
 
-`main` at `c26cceb` (after #2–#7) was verified by hosted [Build & Test run 52902525192](https://github.com/neokumar1/Isolate/actions/runs/52902525192). Both jobs passed with the pinned model (`model-htdemucs-v1`, SHA-256 `c497133349d2396a2e865827255d9ceeecc8ce0bee6e25febcac7b04187adc37`):
+`main` at `101408e` (after #8–#11) was checked by hosted [Build & Test run 52982342511](https://github.com/neokumar1/Isolate/actions/runs/52982342511). The `macos-26` job passed with the pinned model (`model-htdemucs-v1`, SHA-256 `c497133349d2396a2e865827255d9ceeecc8ce0bee6e25febcac7b04187adc37`). The `macos-15` job was cancelled with no runner assigned, so this run has no macOS 15 result:
 
 | Hosted job | Result |
 | --- | --- |
-| `macos-26` | **210 tests, 4 skipped, 0 failures** |
-| `macos-15` | **210 tests, 9 skipped, 0 failures** |
+| `macos-26` | **204 tests, 4 skipped, 0 failures** |
+| `macos-15` | Cancelled; no runner assigned |
 
 macOS 26 requires real model inference. macOS 15 allows the verified refusal of its incompatible Core ML runtime, so inference tests skip there. The public [v1.3.2 release](https://github.com/neokumar1/Isolate/releases/tag/v1.3.2) remains the Latest download; its publication checks are on that release and in [CHANGELOG.md](CHANGELOG.md).
 
