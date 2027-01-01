@@ -131,7 +131,7 @@ The full list is also in **Settings › Shortcuts**.
 
 ## Speed, quality and limits
 
-- **Speed depends on your Mac.** The September 25–26 v1.3.0 checks on an M-series MacBook Pro running macOS 27 measured 3.0–3.3× realtime: a 4:37 ALAC track in 1:33 and an 8:24 MP3 in 2:34. See [the measured results](QUALITY_REPORT.md#real-music-separation). Your speed will vary with the Mac, the macOS version and what else is running; the progress screen shows the measured speed for each song.
+- **Speed depends on your Mac.** The September 25–26 v1.3.0 checks on an M-series MacBook Pro running macOS 27 measured 3.0–3.3× realtime: a 4:37 ALAC track in 1:33 and an 8:24 MP3 in 2:34. Your speed will vary with the Mac, the macOS version and what else is running; the progress screen shows the measured speed for each song.
 - **The first separation after installing or updating is slower** while macOS prepares the model for your Mac. On the test Mac that took about 17 seconds once; later model loads took 3 to 4 seconds.
 - **Memory:** on the test Mac, Isolate's memory footprint was about 1.6 to 2.7 GB after a separation, while the model was loaded. Isolate releases the model after 60 seconds without a separation.
 - **Disk:** separated songs use about 106 MB per minute of audio. Isolate checks for enough free space before it starts.

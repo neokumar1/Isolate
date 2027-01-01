@@ -9,6 +9,8 @@ User-visible changes to Isolate, newest first. Release downloads are on [GitHub 
 - Player UI bugs are fixed, and mixer redraws stay in the mixer: artwork transitions reset per track, keyboard seek keeps play/pause, compact stem meters fit their frames, and meters draw in one Canvas pass.
 - Metering and the playback timer do less work per update: taps reuse buffers, meter snapshots drain on the main queue, and the clock text updates only when it changes.
 - Separation is faster: decode, normalization, overlap accumulation and hop writes use Accelerate when the tensor layout allows it. After the idle model release, reload tries the last passing compute path first and still self-tests. Files that open but yield no audio fail before the model loads.
+- The library footer now counts original-file size when a vocal stem exists, instead of staying at 0 bytes.
+- Now Playing titles drop `.aif`, `.aifc`, and `.caf` suffixes, matching the other supported formats.
 
 ## [1.3.2]
 
