@@ -1,13 +1,9 @@
 import XCTest
 import AVFoundation
-import CoreML
 import MediaPlayer
 import SwiftData
 @testable import Isolate
 
-/// Coverage for paths the older suites only touched with identical fixtures or fixed sleeps:
-/// adding new tracks, stem label order, tag metadata, rendered EQ, stem recovery,
-/// output-device changes and engine teardown.
 @MainActor
 final class SuiteHardeningTests: XCTestCase {
     private var directory: URL!

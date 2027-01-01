@@ -1,9 +1,7 @@
 import XCTest
-import AppKit
 import SwiftData
 @testable import Isolate
 
-/// Final-wave fixes for the library store, search, quitting and the move prompt.
 @MainActor
 final class FinalLibraryTests: XCTestCase {
     private var directory: URL!
