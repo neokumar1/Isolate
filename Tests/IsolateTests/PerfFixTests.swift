@@ -107,7 +107,7 @@ final class PerfFixTests: XCTestCase {
         XCTAssertEqual(engine.stemMeters.map(\.peak), [0, 0, 0, 0])
         XCTAssertEqual(engine.stemMeters.map(\.isClipping), [false, false, false, false])
         XCTAssertEqual(engine.masterMeter.spectrum, Array(repeating: 0, count: 32))
-        XCTAssertEqual(engine.masterMeter.waveform, Array(repeating: MasterMeter.waveformFloor, count: 30))
+        XCTAssertEqual(engine.masterMeter.artworkEnergy, MasterMeter.waveformFloor)
     }
 
     // MARK: - Hidden player
@@ -340,7 +340,7 @@ final class PerfFixTests: XCTestCase {
         let art = observe { _ = engine.masterMeter.artworkEnergy }
         engine.deliverMeterReading(reading(spectrum: spectrum, waveform: Array(repeating: 0.62, count: 30)), stem: nil)
         XCTAssertFalse(art.value, "A change that rounds to the same level must not redraw the artwork")
-        XCTAssertEqual(engine.masterMeter.waveform, Array(repeating: 0.62, count: 30))
+        XCTAssertEqual(engine.masterMeter.artworkEnergy, 0.6, accuracy: 1e-6)
         engine.deliverMeterReading(reading(spectrum: spectrum, waveform: Array(repeating: 0.9, count: 30)), stem: nil)
         XCTAssertTrue(art.value)
     }

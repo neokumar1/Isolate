@@ -1,7 +1,6 @@
 import Foundation
 import MediaPlayer
 import AppKit
-import AVFoundation
 
 @MainActor
 public final class NowPlayingManager: NSObject {

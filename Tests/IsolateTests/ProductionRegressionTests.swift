@@ -297,8 +297,6 @@ final class ProductionRegressionTests: XCTestCase {
     func testUnknownMetadataIsNotFabricated() async throws {
         let engine = AudioEngineManager()
         await engine.loadTrack(try track())
-        // The defaults equal the expected values, so first wait until the metadata read has
-        // finished: the probed bit depth replaces the "24-BIT PCM" placeholder.
         let read = await Hardening.wait { engine.trackBitDepth == "32-BIT" }
         XCTAssertTrue(read, "The metadata read never finished")
         XCTAssertEqual(engine.trackBPM, "BPM UNKNOWN")
@@ -399,7 +397,6 @@ final class ProductionRegressionTests: XCTestCase {
         engine.updateTrackTitle(id: source.id, newTitle: "My rehearsal")
         XCTAssertEqual(engine.trackTitle, "My rehearsal")
         XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "My rehearsal")
-        // Wait for the pending metadata read to land: its probe replaces the bit-depth placeholder.
         let read = await Hardening.wait { engine.trackBitDepth == "32-BIT" }
         XCTAssertTrue(read, "The metadata read never finished")
         XCTAssertEqual(engine.trackTitle, "My rehearsal")

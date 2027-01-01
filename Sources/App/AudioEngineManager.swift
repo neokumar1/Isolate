@@ -65,22 +65,19 @@ public final class MasterMeter {
 
     /// Smoothed 32-band levels (0-1), low to high.
     public internal(set) var spectrum: [Float] = Array(repeating: 0, count: 32)
-    /// RMS of 30 consecutive blocks of the latest buffer, floored at `waveformFloor`.
-    public internal(set) var waveform: [Float] = Array(repeating: MasterMeter.waveformFloor, count: 30)
     /// Mean waveform level for the album-art pulse, rounded to 1/20 so changes that move the
     /// dots by a small fraction of a pixel do not redraw all 2,500 of them.
     public internal(set) var artworkEnergy: Float = MasterMeter.waveformFloor
 
     func update(spectrum newSpectrum: [Float], waveform newWaveform: [Float]) {
         if spectrum != newSpectrum { spectrum = newSpectrum }
-        if waveform != newWaveform { waveform = newWaveform }
         let energy = Self.artworkEnergy(for: newWaveform)
         if artworkEnergy != energy { artworkEnergy = energy }
     }
 
     func clear() {
         update(spectrum: Array(repeating: 0, count: spectrum.count),
-               waveform: Array(repeating: Self.waveformFloor, count: waveform.count))
+               waveform: Array(repeating: Self.waveformFloor, count: 30))
     }
 
     nonisolated static func artworkEnergy(for waveform: [Float]) -> Float {
@@ -221,12 +218,11 @@ public final class AudioEngineManager {
     public var trackTitle: String = ""
     public var trackArtist: String = "Isolate"
     public var trackAlbum: String = "4-Stem Neural Audio"
-    public var trackSampleRate: String = "44.1 kHz"
-    public var trackBitDepth: String = "24-BIT PCM"
+    public var trackSampleRate: String = ""
+    public var trackBitDepth: String = ""
     public var trackBPM: String = "BPM UNKNOWN"
     public var trackMusicalKey: String = "KEY UNKNOWN"
     
-    // Dynamic real-time transposed musical key based on pitchShiftSemitones
     public var effectiveMusicalKey: String {
         let st = Int(pitchShiftSemitones.rounded())
         if st == 0 || trackMusicalKey.isEmpty {
@@ -259,7 +255,6 @@ public final class AudioEngineManager {
         return newRoot + suffix
     }
     
-    // Dynamic real-time scaled BPM based on playbackRate
     public var effectiveBPM: String {
         guard let baseVal = Double(trackBPM.replacingOccurrences(of: " BPM", with: "").trimmingCharacters(in: .whitespacesAndNewlines)), baseVal > 0 else {
             return trackBPM
@@ -282,7 +277,7 @@ public final class AudioEngineManager {
             withMutation(keyPath: \.playbackProgress) { storedPlaybackProgress = newValue }
         }
     }
-    public var seekFrameOffset: AVAudioFramePosition = 0
+    private var seekFrameOffset: AVAudioFramePosition = 0
     public var currentTimeString: String = "00:00 / -00:00"
     public var isBypassed: Bool = false { didSet { applyVolumes() } }
     
@@ -292,7 +287,7 @@ public final class AudioEngineManager {
         get { storedPitchShiftSemitones }
         set {
             storedPitchShiftSemitones = newValue.isFinite ? min(12, max(-12, newValue)) : 0
-            timePitchNode.pitch = Float(storedPitchShiftSemitones * 100.0) // 100 cents per semitone
+            timePitchNode.pitch = Float(storedPitchShiftSemitones * 100.0)
             updateTimePitchBypass()
         }
     }
@@ -567,7 +562,7 @@ public final class AudioEngineManager {
         setStemEQ(index, low: preset.lowGain, mid: preset.midGain, high: preset.highGain)
     }
     
-    // MARK: - Live Visualizers (Waveform & Per-Stem EQ)
+    // MARK: - Live Visualizers
     /// One meter per stem in model order: vocals, drums, bass, other.
     public let stemMeters: [StemMeter] = (0..<4).map { _ in StemMeter(bandCount: 7) }
     public let masterMeter = MasterMeter()
@@ -1099,8 +1094,8 @@ public final class AudioEngineManager {
         albumArt = nil
         trackBPM = "BPM UNKNOWN"
         trackMusicalKey = "KEY UNKNOWN"
-        trackSampleRate = "44.1 kHz"
-        trackBitDepth = "24-BIT PCM"
+        trackSampleRate = ""
+        trackBitDepth = ""
         pitchShiftSemitones = 0.0
         playbackRate = 1.0
         playbackProgress = 0.0
@@ -1324,9 +1319,7 @@ public final class AudioEngineManager {
                         }
                     }
                 }
-            } catch {
-                // Fallbacks used below
-            }
+            } catch {}
             
             let finalArt = foundArt
             let finalTitle = foundTitle ?? Self.displayTitle(for: url)
@@ -1337,8 +1330,8 @@ public final class AudioEngineManager {
 
             // This task inherits the main actor; open the source file on a worker instead.
             let probed = await Task.detached(priority: .utility) { Self.probeFormat(url) }.value
-            let finalSampleRate = probed?.sampleRate ?? "44.1 kHz"
-            let finalBitDepth = probed?.bitDepth ?? "24-BIT PCM"
+            let finalSampleRate = probed?.sampleRate ?? ""
+            let finalBitDepth = probed?.bitDepth ?? ""
             
             await MainActor.run {
                 guard !Task.isCancelled, let self, self.metadataRequestID == requestID else { return }
